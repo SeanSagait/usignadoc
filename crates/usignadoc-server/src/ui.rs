@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use axum::extract::{Multipart, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
 use chrono::Utc;
 use usignadoc_core::{
@@ -14,58 +14,12 @@ use usignadoc_core::{
 use usignadoc_pdf::{create_sample_pdf, inspect_pdf, seal_pdf};
 use uuid::Uuid;
 
+use crate::design::{
+    ICON_ARROW_RIGHT, ICON_CHECK_CIRCLE, ICON_CLOCK, ICON_DOWNLOAD, ICON_FILE_TEXT, ICON_LOCK,
+    ICON_SHIELD_CHECK, ICON_SPARKLES, ICON_UPLOAD, ICON_USERS, app_shell, esc, standalone_shell,
+    stat_card, status_badge,
+};
 use crate::state::SharedState;
-
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
-fn layout(title: &str, body: &str) -> Html<String> {
-    Html(format!(
-        r#"<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} — Usignadoc (100% Safe Rust)</title>
-<style>
-  :root {{ --bg:#0b0f17; --card:#131a26; --border:#243044; --text:#e6edf7; --muted:#93a4bc; --accent:#3b82f6; --ok:#22c55e; --warn:#f59e0b; }}
-  * {{ box-sizing:border-box; }}
-  body {{ margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }}
-  header {{ border-bottom:1px solid var(--border); padding:1rem 2rem; display:flex; justify-content:space-between; align-items:center; }}
-  header a {{ color:var(--text); text-decoration:none; font-weight:700; font-size:1.1rem; }}
-  .badge {{ display:inline-block; padding:0.15rem 0.55rem; border-radius:999px; font-size:0.75rem; font-weight:600; background:#1e293b; color:var(--muted); }}
-  .badge.completed {{ background:rgba(34,197,94,0.15); color:var(--ok); }}
-  .badge.sent, .badge.partially_signed {{ background:rgba(245,158,11,0.15); color:var(--warn); }}
-  main {{ max-width:980px; margin:2rem auto; padding:0 1.25rem; display:grid; gap:1.5rem; }}
-  .card {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.25rem 1.5rem; }}
-  h1,h2,h3 {{ margin-top:0; }}
-  input, textarea, select {{ width:100%; padding:0.6rem 0.75rem; border-radius:8px; border:1px solid var(--border); background:#0b0f17; color:var(--text); margin-bottom:0.75rem; }}
-  button, .btn {{ display:inline-block; background:var(--accent); color:#fff; border:none; border-radius:8px; padding:0.55rem 1rem; font-weight:600; cursor:pointer; text-decoration:none; font-size:0.9rem; }}
-  .btn.secondary {{ background:#1e293b; color:var(--text); }}
-  table {{ width:100%; border-collapse:collapse; font-size:0.9rem; }}
-  th, td {{ text-align:left; padding:0.65rem 0.5rem; border-bottom:1px solid var(--border); }}
-  code {{ background:#0b0f17; padding:0.15rem 0.35rem; border-radius:4px; font-size:0.85em; }}
-  .row {{ display:grid; grid-template-columns:1fr 1fr; gap:1rem; }}
-  @media (max-width:720px) {{ .row {{ grid-template-columns:1fr; }} }}
-</style>
-</head>
-<body>
-<header>
-  <a href="/">Usignadoc</a>
-  <span class="badge">100% Safe Rust &bull; Zero Per-Seat Fees &bull; PAdES + Hash-Chained Audit</span>
-</header>
-<main>{body}</main>
-</body>
-</html>"#,
-        title = esc(title),
-        body = body
-    ))
-}
 
 pub async fn dashboard(State(state): State<SharedState>) -> Response {
     let envelopes = match state.store.list_envelopes() {
@@ -73,74 +27,163 @@ pub async fn dashboard(State(state): State<SharedState>) -> Response {
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     };
 
-    let mut rows = String::new();
-    for env in &envelopes {
-        rows.push_str(&format!(
-            "<tr><td><a href=\"/envelopes/{id}\" style=\"color:#60a5fa\">{title}</a></td>\
-             <td><span class=\"badge {status}\">{status}</span></td>\
-             <td>{owner}</td>\
-             <td><code>{hash}</code></td>\
-             <td>{created}</td></tr>",
-            id = env.id,
-            title = esc(&env.title),
-            status = env.status.as_str(),
-            owner = esc(&env.owner_email),
-            hash = &env.original_pdf_sha256[..12.min(env.original_pdf_sha256.len())],
-            created = env.created_at.format("%Y-%m-%d %H:%M UTC"),
-        ));
-    }
-    if rows.is_empty() {
-        rows.push_str("<tr><td colspan=\"5\" style=\"color:#93a4bc\">No envelopes yet. Upload a PDF or create a sample agreement below.</td></tr>");
-    }
+    let total = envelopes.len();
+    let completed = envelopes
+        .iter()
+        .filter(|e| e.status == EnvelopeStatus::Completed)
+        .count();
+    let awaiting = envelopes
+        .iter()
+        .filter(|e| matches!(e.status, EnvelopeStatus::Sent | EnvelopeStatus::PartiallySigned))
+        .count();
 
-    let body = format!(
-        r#"
-<div class="card">
-  <h1>Envelopes</h1>
-  <table>
-    <thead><tr><th>Title</th><th>Status</th><th>Owner</th><th>SHA-256</th><th>Created</th></tr></thead>
-    <tbody>{rows}</tbody>
-  </table>
-</div>
-
-<div class="row">
-  <div class="card">
-    <h2>Upload PDF Envelope</h2>
-    <form action="/envelopes/upload" method="post" enctype="multipart/form-data">
-      <label>Document Title</label>
-      <input name="title" placeholder="Master Services Agreement" required>
-      <label>Owner Email</label>
-      <input name="owner_email" type="email" placeholder="ops@company.com" required>
-      <label>Signer Name</label>
-      <input name="signer_name" placeholder="Jane Doe" required>
-      <label>Signer Email</label>
-      <input name="signer_email" type="email" placeholder="jane@client.com" required>
-      <label>PDF File</label>
-      <input name="file" type="file" accept="application/pdf" required>
-      <button type="submit">Create &amp; Send Envelope</button>
-    </form>
-  </div>
-
-  <div class="card">
-    <h2>Quick Sample Agreement</h2>
-    <p style="color:#93a4bc">Generate a pure-Rust PDF in memory, attach a signer, and test the full PAdES sealing &amp; hash-chained audit workflow immediately.</p>
-    <form action="/envelopes/demo" method="post">
-      <button type="submit">Create Demo Envelope</button>
-    </form>
-    <hr style="border:none;border-top:1px solid #243044;margin:1.25rem 0">
-    <h3>CSV Bulk Send</h3>
-    <form action="/envelopes/bulk" method="post">
-      <input name="title" placeholder="Annual Compliance Attestation" required>
-      <input name="owner_email" type="email" placeholder="hr@company.com" required>
-      <textarea name="csv" rows="4" placeholder="name,email,role&#10;Jane Doe,jane@acme.com,Employee&#10;John Smith,john@acme.com,Contractor" required></textarea>
-      <button type="submit">Launch Bulk Send</button>
-    </form>
-  </div>
-</div>
-"#
+    let stats_html = format!(
+        r#"<div class="stats-grid">{s1}{s2}{s3}{s4}</div>"#,
+        s1 = stat_card("Total Envelopes", &total.to_string(), "Owned in your database", ICON_FILE_TEXT),
+        s2 = stat_card("Awaiting Signature", &awaiting.to_string(), "Active signing links", ICON_CLOCK),
+        s3 = stat_card("Completed & Sealed", &completed.to_string(), "Ed25519 PAdES certified", ICON_CHECK_CIRCLE),
+        s4 = stat_card("Per-Seat Cost", "$0", "Unlimited team members", ICON_SHIELD_CHECK),
     );
 
-    layout("Dashboard", &body).into_response()
+    let table_section = if envelopes.is_empty() {
+        format!(
+            r#"<div class="empty-state">
+  <div class="empty-icon">{ICON_FILE_TEXT}</div>
+  <div style="font-weight:600;color:var(--text)">No envelopes yet</div>
+  <div style="max-width:360px">Upload a PDF below or generate a sample Mutual NDA to test the full e-signature &amp; PAdES sealing pipeline.</div>
+  <form action="/envelopes/demo" method="post" style="margin-top:6px">
+    <button type="submit" class="btn btn-primary">{ICON_SPARKLES} Create Sample NDA</button>
+  </form>
+</div>"#
+        )
+    } else {
+        let mut rows = String::new();
+        for env in &envelopes {
+            let short_hash = &env.original_pdf_sha256[..12.min(env.original_pdf_sha256.len())];
+            rows.push_str(&format!(
+                r#"<tr>
+  <td>
+    <div class="doc-cell">
+      <div class="doc-icon">{ICON_FILE_TEXT}</div>
+      <div>
+        <a href="/envelopes/{id}" class="doc-title">{title}</a>
+        <div class="doc-meta">{owner}</div>
+      </div>
+    </div>
+  </td>
+  <td>{badge}</td>
+  <td><span class="mono">{short_hash}</span></td>
+  <td style="color:var(--text-secondary);font-variant-numeric:tabular-nums">{created}</td>
+  <td style="text-align:right">
+    <a href="/envelopes/{id}" class="btn btn-secondary btn-sm">Open {ICON_ARROW_RIGHT}</a>
+  </td>
+</tr>"#,
+                id = env.id,
+                title = esc(&env.title),
+                owner = esc(&env.owner_email),
+                badge = status_badge(env.status.as_str()),
+                short_hash = short_hash,
+                created = env.created_at.format("%b %d, %Y %H:%M"),
+            ));
+        }
+        format!(
+            r#"<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Document</th><th>Status</th><th>SHA-256 Digest</th><th>Created</th><th></th></tr>
+    </thead>
+    <tbody>{rows}</tbody>
+  </table>
+</div>"#
+        )
+    };
+
+    let topbar_actions = format!(
+        r##"<form action="/envelopes/demo" method="post" style="margin:0">
+  <button type="submit" class="btn btn-secondary">{ICON_SPARKLES} Sample NDA</button>
+</form>
+<a href="#upload" class="btn btn-primary">{ICON_UPLOAD} New Envelope</a>"##
+    );
+
+    let content = format!(
+        r#"{stats_html}
+
+<section class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Recent Envelopes</h2>
+      <p class="card-desc">Every document is hash-chained and sealed with Ed25519 upon completion.</p>
+    </div>
+  </div>
+  {table_section}
+</section>
+
+<div class="grid-2">
+  <section class="card" id="upload">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Send PDF for Signature</h2>
+        <p class="card-desc">Upload any PDF and assign a recipient to generate a signing link.</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <form action="/envelopes/upload" method="post" enctype="multipart/form-data">
+        <div class="field">
+          <label>Document Title</label>
+          <input class="input" name="title" placeholder="Master Services Agreement" required>
+        </div>
+        <div class="field">
+          <label>Owner Email</label>
+          <input class="input" name="owner_email" type="email" placeholder="ops@company.com" required>
+        </div>
+        <div class="grid-2" style="gap:12px">
+          <div class="field">
+            <label>Signer Name</label>
+            <input class="input" name="signer_name" placeholder="Jane Doe" required>
+          </div>
+          <div class="field">
+            <label>Signer Email</label>
+            <input class="input" name="signer_email" type="email" placeholder="jane@client.com" required>
+          </div>
+        </div>
+        <div class="field">
+          <label>PDF Document</label>
+          <input class="input" name="file" type="file" accept="application/pdf" required>
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg">{ICON_UPLOAD} Create &amp; Send Envelope</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card" id="bulk">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">CSV Bulk Send</h2>
+        <p class="card-desc">Generate individual signing envelopes for an entire roster in one click.</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <form action="/envelopes/bulk" method="post">
+        <div class="field">
+          <label>Campaign / Agreement Title</label>
+          <input class="input" name="title" placeholder="Annual Compliance Attestation" required>
+        </div>
+        <div class="field">
+          <label>Sender Email</label>
+          <input class="input" name="owner_email" type="email" placeholder="hr@company.com" required>
+        </div>
+        <div class="field">
+          <label>Recipients CSV (name,email,role)</label>
+          <textarea name="csv" rows="6" placeholder="name,email,role&#10;Jane Doe,jane@acme.com,Employee&#10;John Smith,john@acme.com,Contractor" required></textarea>
+        </div>
+        <button type="submit" class="btn btn-secondary btn-lg">{ICON_USERS} Launch Bulk Send</button>
+      </form>
+    </div>
+  </section>
+</div>"#
+    );
+
+    app_shell("Envelopes", "dashboard", &topbar_actions, &content).into_response()
 }
 
 pub async fn create_demo_envelope(State(state): State<SharedState>) -> Response {
@@ -196,7 +239,9 @@ pub async fn create_demo_envelope(State(state): State<SharedState>) -> Response 
         value: None,
     };
 
-    if let Err(e) = state.store.create_envelope(&env, &pdf)
+    if let Err(e) = state
+        .store
+        .create_envelope(&env, &pdf)
         .and_then(|()| state.store.add_signer(&signer))
         .and_then(|()| state.store.add_field(&field))
         .and_then(|()| {
@@ -381,78 +426,142 @@ pub async fn envelope_detail(State(state): State<SharedState>, Path(id): Path<Uu
 
     let mut signer_rows = String::new();
     for s in &signers {
+        let action_btn = if s.status == SignerStatus::Signed {
+            "<span class=\"badge badge-completed\">Completed</span>".to_string()
+        } else {
+            format!(
+                "<a href=\"/sign/{tok}\" class=\"btn btn-accent btn-sm\">Open Signing Portal {ICON_ARROW_RIGHT}</a>",
+                tok = esc(&s.signing_token)
+            )
+        };
         signer_rows.push_str(&format!(
-            "<tr><td>{name}</td><td>{email}</td><td>{role}</td>\
-             <td><span class=\"badge {status}\">{status}</span></td>\
-             <td><a href=\"/sign/{tok}\" style=\"color:#60a5fa\">Open Signing Portal</a></td></tr>",
+            r#"<tr>
+  <td>
+    <div style="font-weight:600">{name}</div>
+    <div class="doc-meta">{email} &bull; {role}</div>
+  </td>
+  <td>{badge}</td>
+  <td style="text-align:right">{action_btn}</td>
+</tr>"#,
             name = esc(&s.name),
             email = esc(&s.email),
             role = esc(&s.role),
-            status = s.status.as_str(),
-            tok = esc(&s.signing_token),
+            badge = status_badge(s.status.as_str()),
         ));
     }
 
-    let mut audit_rows = String::new();
+    let mut timeline_items = String::new();
     for a in &audit {
-        audit_rows.push_str(&format!(
-            "<tr><td>#{seq}</td><td>{ts}</td><td>{actor}</td><td>{action}</td><td><code>{hash}</code></td></tr>",
+        let short_hash = &a.entry_hash[..14.min(a.entry_hash.len())];
+        timeline_items.push_str(&format!(
+            r#"<div class="timeline-item">
+  <div class="timeline-dot">{ICON_CHECK_CIRCLE}</div>
+  <div class="timeline-content">
+    <div class="timeline-action">#{seq} &middot; {action}</div>
+    <div class="timeline-meta">
+      <span>{actor}</span>
+      <span>{ts}</span>
+      <span class="mono">{short_hash}</span>
+    </div>
+  </div>
+</div>"#,
             seq = a.seq,
-            ts = a.timestamp.format("%Y-%m-%d %H:%M:%S UTC"),
+            action = a.action.as_str().replace('_', " "),
             actor = esc(&a.actor),
-            action = a.action.as_str(),
-            hash = &a.entry_hash[..16.min(a.entry_hash.len())],
+            ts = a.timestamp.format("%b %d, %H:%M:%S UTC"),
+            short_hash = short_hash,
         ));
     }
 
-    let seal_badge = if env.sealed_pdf_sha256.is_some() {
+    let topbar_actions = if env.sealed_pdf_sha256.is_some() {
         format!(
-            "<a class=\"btn\" href=\"/api/v1/envelopes/{id}/pdf\">Download Sealed PDF</a> \
-             <a class=\"btn secondary\" href=\"/api/v1/envelopes/{id}/verify-seal\">Verify PAdES Seal (JSON)</a>"
+            r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/verify-seal" target="_blank">{ICON_SHIELD_CHECK} Verify Seal JSON</a>
+<a class="btn btn-primary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download Sealed PDF</a>"#
         )
     } else {
         format!(
-            "<a class=\"btn secondary\" href=\"/api/v1/envelopes/{id}/pdf\">Download Original PDF</a>"
+            r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
         )
     };
 
     let chain_badge = if chain_ok {
-        "<span class=\"badge completed\">Audit Hash Chain Verified</span>"
+        "<span class=\"badge badge-completed\">Hash Chain Valid</span>"
     } else {
-        "<span class=\"badge\">Audit Chain INVALID</span>"
+        "<span class=\"badge\">Integrity Error</span>"
     };
 
-    let body = format!(
-        r#"
-<div class="card">
-  <h1>{title} <span class="badge {status}">{status}</span></h1>
-  <p style="color:#93a4bc">Owner: {owner} &bull; Original SHA-256: <code>{orig}</code></p>
-  <div style="margin-top:1rem">{seal_badge}</div>
-</div>
+    let seal_status_card = if let Some(sealed_hash) = &env.sealed_pdf_sha256 {
+        format!(
+            r#"<div class="signer-card" style="background:var(--success-bg);border-color:var(--success-border)">
+  <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--success)">{ICON_SHIELD_CHECK} PAdES Ed25519 Digital Seal Active</div>
+  <div style="font-size:12px;color:var(--text-secondary);margin-top:6px">Sealed SHA-256: <span class="mono">{sh}</span></div>
+</div>"#,
+            sh = &sealed_hash[..16.min(sealed_hash.len())]
+        )
+    } else {
+        r#"<div class="signer-card">
+  <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--text)">Awaiting Signatures</div>
+  <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Once all signers complete their fields, Usignadoc automatically appends the Audit Certificate and embeds an Ed25519 seal.</div>
+</div>"#
+            .to_string()
+    };
 
-<div class="card">
-  <h2>Signers</h2>
-  <table>
-    <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Signing Link</th></tr></thead>
-    <tbody>{signer_rows}</tbody>
-  </table>
-</div>
+    let content = format!(
+        r#"<div class="split-detail">
+  <div style="display:flex;flex-direction:column;gap:20px">
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">{title}</h2>
+          <p class="card-desc">Owner: {owner} &bull; Original SHA-256: <span class="mono">{orig}</span></p>
+        </div>
+        {status_pill}
+      </div>
+      <iframe class="pdf-frame" src="/api/v1/envelopes/{id}/pdf"></iframe>
+    </section>
 
-<div class="card">
-  <h2>Hash-Chained Audit Log {chain_badge}</h2>
-  <table>
-    <thead><tr><th>Seq</th><th>Timestamp</th><th>Actor</th><th>Action</th><th>Entry Hash</th></tr></thead>
-    <tbody>{audit_rows}</tbody>
-  </table>
-</div>
-"#,
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Signers &amp; Recipients</h2>
+          <p class="card-desc">Share the signing portal link with each recipient.</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Recipient</th><th>Status</th><th></th></tr></thead>
+          <tbody>{signer_rows}</tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div style="display:flex;flex-direction:column;gap:20px">
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">Cryptographic Seal</h2>
+      </div>
+      <div class="card-body">{seal_status_card}</div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <h2 class="card-title">Audit Trail</h2>
+        {chain_badge}
+      </div>
+      <div class="card-body">
+        <div class="timeline">{timeline_items}</div>
+      </div>
+    </section>
+  </div>
+</div>"#,
         title = esc(&env.title),
-        status = env.status.as_str(),
         owner = esc(&env.owner_email),
-        orig = esc(&env.original_pdf_sha256),
+        orig = &env.original_pdf_sha256[..16.min(env.original_pdf_sha256.len())],
+        status_pill = status_badge(env.status.as_str()),
     );
 
-    layout(&env.title, &body).into_response()
+    app_shell(&env.title, "dashboard", &topbar_actions, &content).into_response()
 }
 
 pub async fn signing_portal(
@@ -477,22 +586,31 @@ pub async fn signing_portal(
 
     if signer.status == SignerStatus::Signed {
         let body = format!(
-            "<div class=\"card\"><h1>Already Signed</h1>\
-             <p>Thank you, {name}. Your signature on <strong>{title}</strong> has been recorded and cryptographically sealed.</p>\
-             <a class=\"btn\" href=\"/envelopes/{id}\">View Envelope &amp; Audit Certificate</a></div>",
+            r#"<div style="max-width:520px;margin:80px auto;padding:0 20px">
+  <div class="card">
+    <div class="card-body" style="text-align:center;padding:36px 28px">
+      <div style="width:48px;height:48px;border-radius:12px;background:var(--success-bg);color:var(--success);display:grid;place-items:center;margin:0 auto 14px">{ICON_CHECK_CIRCLE}</div>
+      <h1 style="margin:0 0 8px;font-size:20px">Document Signed &amp; Sealed</h1>
+      <p style="color:var(--text-secondary);margin:0 0 22px">Thank you, <strong>{name}</strong>. Your signature on <strong>{title}</strong> has been recorded and sealed with an Ed25519 digital certificate.</p>
+      <a class="btn btn-primary" href="/envelopes/{id}">View Audit Certificate {ICON_ARROW_RIGHT}</a>
+    </div>
+  </div>
+</div>"#,
             name = esc(&signer.name),
             title = esc(&env.title),
             id = env.id,
         );
-        return layout("Signed", &body).into_response();
+        return standalone_shell("Signed", &body).into_response();
     }
 
     let mut field_inputs = String::new();
     for f in &fields {
         field_inputs.push_str(&format!(
-            "<label>{kind} (Page {page})</label>\
-             <input name=\"field_{fid}\" placeholder=\"Type your {kind}, e.g. /s/ {name}\" required>",
-            kind = f.kind.as_str(),
+            r#"<div class="field">
+  <label>{kind} &middot; Page {page}</label>
+  <input class="input" name="field_{fid}" placeholder="/s/ {name}" style="font-size:15px;padding:11px 12px" required>
+</div>"#,
+            kind = f.kind.as_str().to_uppercase(),
             page = f.page,
             fid = f.id,
             name = esc(&signer.name),
@@ -500,26 +618,46 @@ pub async fn signing_portal(
     }
 
     let body = format!(
-        r#"
-<div class="card">
-  <h1>Sign Document: {title}</h1>
-  <p style="color:#93a4bc">Signing as <strong>{name}</strong> &lt;{email}&gt; ({role})</p>
-  <p><a class="btn secondary" href="/api/v1/envelopes/{env_id}/pdf" target="_blank">Preview PDF</a></p>
-  <form action="/sign/{token}" method="post">
-    {field_inputs}
-    <button type="submit">Adopt Signature &amp; Sign Document</button>
-  </form>
-</div>
-"#,
+        r#"<div class="sign-shell">
+  <div class="sign-viewer">
+    <div class="sign-viewer-bar">
+      <div style="display:flex;align-items:center;gap:8px;font-weight:600">{ICON_LOCK} {title}</div>
+      <a href="/api/v1/envelopes/{env_id}/pdf" target="_blank" style="color:#a1a1aa;font-size:12px">Open PDF in new tab</a>
+    </div>
+    <iframe src="/api/v1/envelopes/{env_id}/pdf"></iframe>
+  </div>
+
+  <aside class="sign-panel">
+    <div>
+      <span class="badge badge-sent">Action Required</span>
+      <h1 style="margin:12px 0 4px;font-size:20px;letter-spacing:-0.02em">Review &amp; Sign</h1>
+      <p style="margin:0;color:var(--text-muted);font-size:13px">Please review the document on the left and complete your required fields below.</p>
+    </div>
+
+    <div class="signer-card">
+      <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted)">Signing As</div>
+      <div style="font-weight:600;margin-top:4px">{name}</div>
+      <div style="font-size:12px;color:var(--text-secondary)">{email} &bull; {role}</div>
+    </div>
+
+    <form action="/sign/{token}" method="post" style="display:flex;flex-direction:column;gap:8px">
+      {field_inputs}
+      <div class="legal-note">
+        By clicking <strong>Adopt Signature &amp; Sign</strong>, you agree to electronically sign this document. Your timestamp, hash-chained audit record, and Ed25519 PAdES seal will be embedded into the final PDF.
+      </div>
+      <button type="submit" class="btn btn-accent btn-lg" style="margin-top:8px">{ICON_SHIELD_CHECK} Adopt Signature &amp; Sign</button>
+    </form>
+  </aside>
+</div>"#,
         title = esc(&env.title),
+        env_id = env.id,
         name = esc(&signer.name),
         email = esc(&signer.email),
         role = esc(&signer.role),
-        env_id = env.id,
         token = esc(&token),
     );
 
-    layout("Sign Document", &body).into_response()
+    standalone_shell(&format!("Sign {}", env.title), &body).into_response()
 }
 
 pub async fn submit_signature(
@@ -560,7 +698,6 @@ pub async fn submit_signature(
         r#"{"method":"web_portal"}"#,
     );
 
-    // Check if all signers have signed -> automatically seal PDF with PAdES Ed25519 seal
     let all_signers = state.store.list_signers(env.id).unwrap_or_default();
     let all_signed = !all_signers.is_empty()
         && all_signers.iter().all(|s| s.status == SignerStatus::Signed);

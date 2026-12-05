@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod api;
+mod design;
 mod state;
 mod ui;
 
