@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use ed25519_dalek::SigningKey;
+use usignadoc_pdf::HybridSigningKey;
 use usignadoc_store::SqliteStore;
 
 #[derive(Debug)]
 pub struct AppState {
     pub store: SqliteStore,
-    pub signing_key: SigningKey,
+    pub signing_key: HybridSigningKey,
     pub webhook_secret: String,
 }
 
