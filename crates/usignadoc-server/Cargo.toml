@@ -1,0 +1,25 @@
+[package]
+name = "usignadoc-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+usignadoc-core = { path = "../usignadoc-core" }
+usignadoc-pdf = { path = "../usignadoc-pdf" }
+usignadoc-store = { path = "../usignadoc-store" }
+tokio.workspace = true
+axum.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+ed25519-dalek.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true

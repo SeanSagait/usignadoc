@@ -1,0 +1,22 @@
+[package]
+name = "usignadoc-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+usignadoc-core = { path = "../usignadoc-core" }
+lopdf.workspace = true
+ed25519-dalek.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rand.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/usignadoc-core",
+    "crates/usignadoc-pdf",
+    "crates/usignadoc-store",
+    "crates/usignadoc-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+description = "Clean-room, 100% safe Rust e-signature platform with PAdES digital seals and hash-chained audit logs"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+
+[workspace.dependencies]
+# Async runtime & web
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8", features = ["multipart"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "cors", "limit"] }
+
+# Serialization & IDs
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+
+# Cryptography (100% pure Rust, RustCrypto)
+sha2 = "0.10"
+hmac = "0.12"
+hex = "0.4"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+base64 = "0.22"
+
+# Pure-Rust PDF manipulation
+lopdf = "0.34"
+
+# Pure-Rust SQLite/Postgres or embedded store
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+# Error handling & logging
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+csv = "1"

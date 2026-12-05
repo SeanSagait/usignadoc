@@ -1,0 +1,16 @@
+[package]
+name = "usignadoc-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+usignadoc-core = { path = "../usignadoc-core" }
+rusqlite.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+serde.workspace = true
