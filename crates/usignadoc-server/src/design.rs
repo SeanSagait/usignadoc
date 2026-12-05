@@ -428,13 +428,15 @@ pub fn app_shell(title: &str, active_nav: &str, topbar_actions: &str, content: &
     <nav class="nav">
       <div class="nav-label">Workspace</div>
       <a href="/" class="{nav_dash}">{ICON_FILE_TEXT} Envelopes</a>
+      <a href="/#templates" class="{nav_templates}">{ICON_SPARKLES} Templates</a>
       <a href="/#upload" class="{nav_upload}">{ICON_UPLOAD} Send Document</a>
       <a href="/#bulk" class="{nav_bulk}">{ICON_USERS} CSV Bulk Send</a>
+      <a href="/webhooks" class="{nav_webhooks}">{ICON_LOCK} Webhooks</a>
       <a href="/api/v1/envelopes" class="nav-item" target="_blank">{ICON_SHIELD_CHECK} REST API</a>
     </nav>
     <div class="sidebar-footer">
       <strong>100% Safe Rust Engine</strong>
-      Zero per-seat fees &bull; Ed25519 PAdES seals &bull; Hash-chained audit logs.
+      Zero per-seat fees &bull; Hybrid Ed25519 + ML-DSA-65 seals &bull; Hash-chained audit logs.
     </div>
   </aside>
   <div class="main-col">
@@ -450,8 +452,10 @@ pub fn app_shell(title: &str, active_nav: &str, topbar_actions: &str, content: &
         title = esc(title),
         css = DESIGN_SYSTEM_CSS,
         nav_dash = nav_class("dashboard"),
+        nav_templates = nav_class("templates"),
         nav_upload = nav_class("upload"),
         nav_bulk = nav_class("bulk"),
+        nav_webhooks = nav_class("webhooks"),
         topbar_actions = topbar_actions,
         content = content,
     ))

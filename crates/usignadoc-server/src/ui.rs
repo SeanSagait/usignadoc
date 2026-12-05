@@ -9,9 +9,10 @@ use axum::Form;
 use chrono::Utc;
 use usignadoc_core::{
     AuditAction, Envelope, EnvelopeStatus, FieldKind, SignatureField, Signer, SignerStatus,
-    generate_signing_token, parse_bulk_csv, sha256_hex, verify_audit_chain,
+    WebhookEvent, generate_signing_token, parse_bulk_csv, sha256_hex, verify_audit_chain,
 };
 use usignadoc_pdf::{create_sample_pdf, inspect_pdf, seal_pdf};
+use usignadoc_store::WebhookSubscription;
 use uuid::Uuid;
 
 use crate::design::{
@@ -41,7 +42,7 @@ pub async fn dashboard(State(state): State<SharedState>) -> Response {
         r#"<div class="stats-grid">{s1}{s2}{s3}{s4}</div>"#,
         s1 = stat_card("Total Envelopes", &total.to_string(), "Owned in your database", ICON_FILE_TEXT),
         s2 = stat_card("Awaiting Signature", &awaiting.to_string(), "Active signing links", ICON_CLOCK),
-        s3 = stat_card("Completed & Sealed", &completed.to_string(), "Ed25519 PAdES certified", ICON_CHECK_CIRCLE),
+        s3 = stat_card("Completed & Sealed", &completed.to_string(), "Hybrid Ed25519 + ML-DSA-65", ICON_CHECK_CIRCLE),
         s4 = stat_card("Per-Seat Cost", "$0", "Unlimited team members", ICON_SHIELD_CHECK),
     );
 
@@ -112,10 +113,50 @@ pub async fn dashboard(State(state): State<SharedState>) -> Response {
   <div class="card-header">
     <div>
       <h2 class="card-title">Recent Envelopes</h2>
-      <p class="card-desc">Every document is hash-chained and sealed with Ed25519 upon completion.</p>
+      <p class="card-desc">Every document is hash-chained and sealed with a Two-Field Hybrid Seal (Ed25519 + NIST FIPS 204 ML-DSA-65) upon completion.</p>
     </div>
   </div>
   {table_section}
+</section>
+
+<section class="card" id="templates">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Template Library</h2>
+      <p class="card-desc">Launch ready-to-sign legal &amp; commercial envelopes in one click. Add additional signers on the envelope page.</p>
+    </div>
+  </div>
+  <div class="card-body">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px">
+      <div class="signer-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-weight:600;color:var(--text)">Mutual NDA</div>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">Standard two-party confidentiality agreement with mutual non-disclosure terms.</div>
+        </div>
+        <form action="/envelopes/templates/mutual-nda" method="post" style="margin:0">
+          <button type="submit" class="btn btn-secondary btn-sm">{ICON_SPARKLES} Use Template</button>
+        </form>
+      </div>
+      <div class="signer-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-weight:600;color:var(--text)">Conditional Progress Lien Waiver</div>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">Construction progress payment lien waiver conditioned on receipt of funds.</div>
+        </div>
+        <form action="/envelopes/templates/lien-waiver" method="post" style="margin:0">
+          <button type="submit" class="btn btn-secondary btn-sm">{ICON_SPARKLES} Use Template</button>
+        </form>
+      </div>
+      <div class="signer-card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-weight:600;color:var(--text)">Master Services Agreement</div>
+          <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">Commercial MSA covering scope, IP ownership, payment terms, and liability.</div>
+        </div>
+        <form action="/envelopes/templates/msa" method="post" style="margin:0">
+          <button type="submit" class="btn btn-secondary btn-sm">{ICON_SPARKLES} Use Template</button>
+        </form>
+      </div>
+    </div>
+  </div>
 </section>
 
 <div class="grid-2">
@@ -258,6 +299,133 @@ pub async fn create_demo_envelope(State(state): State<SharedState>) -> Response 
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
+    state.dispatch_webhook(
+        WebhookEvent::EnvelopeSent,
+        env_id,
+        serde_json::json!({"title": env.title, "source": "demo"}),
+    );
+
+    Redirect::to(&format!("/envelopes/{env_id}")).into_response()
+}
+
+pub async fn create_from_template(
+    State(state): State<SharedState>,
+    Path(slug): Path<String>,
+) -> Response {
+    let (title, pdf_heading, body_lines, signer_name, signer_email, signer_role) =
+        match slug.as_str() {
+            "mutual-nda" => (
+                "Mutual Non-Disclosure Agreement",
+                "Mutual Non-Disclosure Agreement (NDA)",
+                vec![
+                    "This Mutual NDA governs the exchange of confidential business and technical information.",
+                    "Each party agrees to protect Confidential Information with reasonable care for 3 years.",
+                    "Executed electronically with Two-Field Hybrid Seal (Ed25519 + NIST FIPS 204 ML-DSA-65).",
+                ],
+                "Alex Rivera",
+                "alex@counterparty.example",
+                "Counterparty",
+            ),
+            "lien-waiver" => (
+                "Construction Conditional Progress Lien Waiver",
+                "Conditional Waiver and Release on Progress Payment",
+                vec![
+                    "Upon receipt of the progress payment, Claimant waives and releases any mechanic's lien.",
+                    "This release covers a progress payment for all labor, services, equipment, or material.",
+                    "Executed electronically with Two-Field Hybrid Seal (Ed25519 + NIST FIPS 204 ML-DSA-65).",
+                ],
+                "Jordan Blake",
+                "billing@subcontractor.example",
+                "Subcontractor",
+            ),
+            "msa" => (
+                "Master Services Agreement",
+                "Master Services Agreement (MSA)",
+                vec![
+                    "This Master Services Agreement sets forth the terms governing professional services.",
+                    "Deliverables, intellectual property, confidentiality, and payment terms apply to all SOWs.",
+                    "Executed electronically with Two-Field Hybrid Seal (Ed25519 + NIST FIPS 204 ML-DSA-65).",
+                ],
+                "Morgan Chen",
+                "legal@client.example",
+                "Client Authorized Signatory",
+            ),
+            _ => return (StatusCode::NOT_FOUND, "Unknown template").into_response(),
+        };
+
+    let pdf = match create_sample_pdf(pdf_heading, &body_lines) {
+        Ok(b) => b,
+        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    };
+
+    let now = Utc::now();
+    let env_id = Uuid::new_v4();
+    let env = Envelope {
+        id: env_id,
+        title: title.to_string(),
+        owner_email: "ops@usignadoc.local".to_string(),
+        status: EnvelopeStatus::Sent,
+        original_pdf_sha256: sha256_hex(&pdf),
+        sealed_pdf_sha256: None,
+        created_at: now,
+        updated_at: now,
+    };
+
+    let signer_id = Uuid::new_v4();
+    let signer = Signer {
+        id: signer_id,
+        envelope_id: env_id,
+        name: signer_name.to_string(),
+        email: signer_email.to_string(),
+        role: signer_role.to_string(),
+        signing_token: generate_signing_token(),
+        status: SignerStatus::Pending,
+        signed_at: None,
+        ip_address: None,
+        user_agent: None,
+    };
+
+    let field = SignatureField {
+        id: Uuid::new_v4(),
+        envelope_id: env_id,
+        signer_id,
+        page: 1,
+        x: 72.0,
+        y: 160.0,
+        width: 200.0,
+        height: 40.0,
+        kind: FieldKind::Signature,
+        value: None,
+    };
+
+    if let Err(e) = state
+        .store
+        .create_envelope(&env, &pdf)
+        .and_then(|()| state.store.add_signer(&signer))
+        .and_then(|()| state.store.add_field(&field))
+        .and_then(|()| {
+            state.store.append_audit(
+                env_id,
+                &env.owner_email,
+                AuditAction::EnvelopeCreated,
+                &serde_json::json!({"template": slug}).to_string(),
+            )
+        })
+        .and_then(|_| {
+            state
+                .store
+                .append_audit(env_id, &env.owner_email, AuditAction::EnvelopeSent, "{}")
+        })
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+
+    state.dispatch_webhook(
+        WebhookEvent::EnvelopeSent,
+        env_id,
+        serde_json::json!({"title": env.title, "template": slug}),
+    );
+
     Redirect::to(&format!("/envelopes/{env_id}")).into_response()
 }
 
@@ -342,6 +510,11 @@ pub async fn upload_envelope(State(state): State<SharedState>, mut multipart: Mu
     let _ = state
         .store
         .append_audit(env_id, &owner_email, AuditAction::EnvelopeSent, "{}");
+    state.dispatch_webhook(
+        WebhookEvent::EnvelopeSent,
+        env_id,
+        serde_json::json!({"title": env.title, "source": "upload"}),
+    );
 
     Redirect::to(&format!("/envelopes/{env_id}")).into_response()
 }
@@ -493,7 +666,7 @@ pub async fn envelope_detail(State(state): State<SharedState>, Path(id): Path<Uu
     let seal_status_card = if let Some(sealed_hash) = &env.sealed_pdf_sha256 {
         format!(
             r#"<div class="signer-card" style="background:var(--success-bg);border-color:var(--success-border)">
-  <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--success)">{ICON_SHIELD_CHECK} PAdES Ed25519 Digital Seal Active</div>
+  <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--success)">{ICON_SHIELD_CHECK} Two-Field Hybrid Seal (Ed25519 + NIST FIPS 204 ML-DSA-65)</div>
   <div style="font-size:12px;color:var(--text-secondary);margin-top:6px">Sealed SHA-256: <span class="mono">{sh}</span></div>
 </div>"#,
             sh = &sealed_hash[..16.min(sealed_hash.len())]
@@ -501,9 +674,36 @@ pub async fn envelope_detail(State(state): State<SharedState>, Path(id): Path<Uu
     } else {
         r#"<div class="signer-card">
   <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--text)">Awaiting Signatures</div>
-  <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Once all signers complete their fields, Usignadoc automatically appends the Audit Certificate and embeds an Ed25519 seal.</div>
+  <div style="font-size:12px;color:var(--text-muted);margin-top:4px">Once all signers complete their fields, Usignadoc automatically appends the Audit Certificate and embeds a Two-Field Hybrid Seal (Ed25519 + NIST FIPS 204 ML-DSA-65).</div>
 </div>"#
             .to_string()
+    };
+
+    let add_signer_section = if env.status != EnvelopeStatus::Completed {
+        format!(
+            r#"<div class="card-body" style="border-top:1px solid var(--border)">
+  <form action="/envelopes/{id}/signers" method="post">
+    <div style="font-weight:600;font-size:13px;margin-bottom:10px">Add Another Signer</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 140px auto;gap:10px;align-items:end">
+      <div class="field" style="margin:0">
+        <label>Name</label>
+        <input class="input" name="name" placeholder="Taylor Smith" required>
+      </div>
+      <div class="field" style="margin:0">
+        <label>Email</label>
+        <input class="input" name="email" type="email" placeholder="taylor@partner.com" required>
+      </div>
+      <div class="field" style="margin:0">
+        <label>Role</label>
+        <input class="input" name="role" placeholder="Counterparty" value="Signer">
+      </div>
+      <button type="submit" class="btn btn-secondary">{ICON_USERS} Add Signer</button>
+    </div>
+  </form>
+</div>"#
+        )
+    } else {
+        String::new()
     };
 
     let content = format!(
@@ -533,6 +733,7 @@ pub async fn envelope_detail(State(state): State<SharedState>, Path(id): Path<Uu
           <tbody>{signer_rows}</tbody>
         </table>
       </div>
+      {add_signer_section}
     </section>
   </div>
 
@@ -697,6 +898,15 @@ pub async fn submit_signature(
         AuditAction::SignerSigned,
         r#"{"method":"web_portal"}"#,
     );
+    state.dispatch_webhook(
+        WebhookEvent::SignerSigned,
+        env.id,
+        serde_json::json!({
+            "signer_id": signer.id,
+            "signer_email": signer.email,
+            "method": "web_portal"
+        }),
+    );
 
     let all_signers = state.store.list_signers(env.id).unwrap_or_default();
     let all_signed = !all_signers.is_empty()
@@ -722,6 +932,14 @@ pub async fn submit_signature(
                     AuditAction::EnvelopeSealed,
                     &serde_json::to_string(&seal_meta).unwrap_or_else(|_| "{}".to_string()),
                 );
+                state.dispatch_webhook(
+                    WebhookEvent::EnvelopeCompleted,
+                    env.id,
+                    serde_json::json!({
+                        "sealed_pdf_sha256": sealed_hash,
+                        "algorithm": seal_meta.algorithm,
+                    }),
+                );
             }
         }
     } else {
@@ -731,4 +949,269 @@ pub async fn submit_signature(
     }
 
     Redirect::to(&format!("/envelopes/{}", env.id)).into_response()
+}
+
+#[derive(serde::Deserialize)]
+pub struct AddSignerForm {
+    name: String,
+    email: String,
+    role: Option<String>,
+}
+
+pub async fn add_signer_form(
+    State(state): State<SharedState>,
+    Path(id): Path<Uuid>,
+    Form(form): Form<AddSignerForm>,
+) -> Response {
+    let env = match state.store.get_envelope(id) {
+        Ok(e) => e,
+        Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
+    };
+    if env.status == EnvelopeStatus::Completed {
+        return Redirect::to(&format!("/envelopes/{id}")).into_response();
+    }
+    if form.name.trim().is_empty() || form.email.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, "Signer name and email are required").into_response();
+    }
+
+    let existing_count = state.store.list_signers(id).map(|s| s.len()).unwrap_or(0);
+    let signer_id = Uuid::new_v4();
+    let signer = Signer {
+        id: signer_id,
+        envelope_id: id,
+        name: form.name.trim().to_string(),
+        email: form.email.trim().to_string(),
+        role: form
+            .role
+            .as_deref()
+            .filter(|r| !r.trim().is_empty())
+            .unwrap_or("Signer")
+            .trim()
+            .to_string(),
+        signing_token: generate_signing_token(),
+        status: SignerStatus::Pending,
+        signed_at: None,
+        ip_address: None,
+        user_agent: None,
+    };
+
+    let field = SignatureField {
+        id: Uuid::new_v4(),
+        envelope_id: id,
+        signer_id,
+        page: 1,
+        x: 72.0,
+        y: 120.0 + (existing_count as f32 * 56.0),
+        width: 200.0,
+        height: 40.0,
+        kind: FieldKind::Signature,
+        value: None,
+    };
+
+    if let Err(e) = state
+        .store
+        .add_signer(&signer)
+        .and_then(|()| state.store.add_field(&field))
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+
+    let _ = state.store.append_audit(
+        id,
+        &env.owner_email,
+        AuditAction::EnvelopeSent,
+        &serde_json::json!({
+            "added_signer_id": signer_id,
+            "added_signer_email": signer.email,
+            "method": "web_ui"
+        })
+        .to_string(),
+    );
+    state.dispatch_webhook(
+        WebhookEvent::EnvelopeSent,
+        id,
+        serde_json::json!({
+            "signer_id": signer_id,
+            "signer_email": signer.email,
+        }),
+    );
+
+    Redirect::to(&format!("/envelopes/{id}")).into_response()
+}
+
+pub async fn webhooks_page(State(state): State<SharedState>) -> Response {
+    let webhooks = state.store.list_webhooks().unwrap_or_default();
+    let deliveries = state.store.list_webhook_deliveries(50).unwrap_or_default();
+
+    let mut sub_rows = String::new();
+    for w in &webhooks {
+        let status = if w.active {
+            status_badge("completed")
+        } else {
+            status_badge("draft")
+        };
+        sub_rows.push_str(&format!(
+            r#"<tr>
+  <td>
+    <div style="font-weight:600">{url}</div>
+    <div class="doc-meta">{desc}</div>
+  </td>
+  <td>{status}</td>
+  <td style="color:var(--text-secondary);font-variant-numeric:tabular-nums">{created}</td>
+</tr>"#,
+            url = esc(&w.url),
+            desc = esc(&w.description),
+            created = w.created_at.format("%b %d, %Y %H:%M"),
+        ));
+    }
+
+    let subs_table = if webhooks.is_empty() {
+        r#"<div class="empty-state">
+  <div style="font-weight:600;color:var(--text)">No webhook endpoints registered</div>
+  <div>Add an endpoint below to record HMAC-SHA256 signed event payloads whenever envelopes are sent, signed, or sealed.</div>
+</div>"#
+            .to_string()
+    } else {
+        format!(
+            r#"<div class="table-wrap">
+  <table>
+    <thead><tr><th>Endpoint</th><th>Status</th><th>Created</th></tr></thead>
+    <tbody>{sub_rows}</tbody>
+  </table>
+</div>"#
+        )
+    };
+
+    let mut delivery_rows = String::new();
+    for d in &deliveries {
+        let sig_short = &d.signature[..24.min(d.signature.len())];
+        delivery_rows.push_str(&format!(
+            r#"<tr>
+  <td><span class="badge badge-sent">{event}</span></td>
+  <td><a href="/envelopes/{env_id}" class="mono">{env_short}</a></td>
+  <td><span class="mono">{sig_short}...</span></td>
+  <td><span class="badge badge-completed">{status}</span></td>
+  <td style="color:var(--text-secondary);font-variant-numeric:tabular-nums">{ts}</td>
+</tr>"#,
+            event = esc(&d.event),
+            env_id = d.envelope_id,
+            env_short = &d.envelope_id.to_string()[..8],
+            sig_short = esc(sig_short),
+            status = esc(&d.status),
+            ts = d.created_at.format("%b %d, %H:%M:%S UTC"),
+        ));
+    }
+
+    let deliveries_table = if deliveries.is_empty() {
+        r#"<div class="empty-state">
+  <div style="font-weight:600;color:var(--text)">No signed deliveries yet</div>
+  <div>Register a webhook endpoint and send or sign an envelope to inspect HMAC-SHA256 signed payloads here.</div>
+</div>"#
+            .to_string()
+    } else {
+        format!(
+            r#"<div class="table-wrap">
+  <table>
+    <thead><tr><th>Event</th><th>Envelope</th><th>X-Usignadoc-Signature</th><th>Status</th><th>Timestamp</th></tr></thead>
+    <tbody>{delivery_rows}</tbody>
+  </table>
+</div>"#
+        )
+    };
+
+    let content = format!(
+        r#"<div class="grid-2">
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Register Webhook Endpoint</h2>
+        <p class="card-desc">Every event payload is signed with HMAC-SHA256 (<span class="mono">X-Usignadoc-Signature: sha256=...</span>).</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <form action="/webhooks" method="post">
+        <div class="field">
+          <label>Endpoint URL</label>
+          <input class="input" name="url" type="url" placeholder="https://api.yourapp.com/webhooks/usignadoc" required>
+        </div>
+        <div class="field">
+          <label>Description</label>
+          <input class="input" name="description" placeholder="CRM Sync / Billing Trigger">
+        </div>
+        <div class="field">
+          <label>Signing Secret (optional, defaults to server secret)</label>
+          <input class="input" name="secret" placeholder="whsec_...">
+        </div>
+        <button type="submit" class="btn btn-primary">{ICON_LOCK} Register Webhook</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Registered Endpoints</h2>
+        <p class="card-desc">Active subscriptions receiving signed envelope lifecycle events.</p>
+      </div>
+    </div>
+    {subs_table}
+  </section>
+</div>
+
+<section class="card" style="margin-top:20px">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Signed Event Delivery Log</h2>
+      <p class="card-desc">Recent HMAC-SHA256 signed payloads recorded for <span class="mono">envelope_sent</span>, <span class="mono">signer_signed</span>, and <span class="mono">envelope_completed</span>.</p>
+    </div>
+  </div>
+  {deliveries_table}
+</section>"#
+    );
+
+    let topbar_actions = format!(
+        r#"<a class="btn btn-secondary" href="/api/v1/webhooks" target="_blank">{ICON_SHIELD_CHECK} Webhooks JSON API</a>"#
+    );
+
+    app_shell("Webhooks", "webhooks", &topbar_actions, &content).into_response()
+}
+
+#[derive(serde::Deserialize)]
+pub struct CreateWebhookForm {
+    url: String,
+    description: Option<String>,
+    secret: Option<String>,
+}
+
+pub async fn create_webhook_form(
+    State(state): State<SharedState>,
+    Form(form): Form<CreateWebhookForm>,
+) -> Response {
+    if form.url.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, "Webhook URL is required").into_response();
+    }
+    let secret = form
+        .secret
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| state.webhook_secret.clone());
+    let sub = WebhookSubscription {
+        id: Uuid::new_v4(),
+        url: form.url.trim().to_string(),
+        description: form
+            .description
+            .as_deref()
+            .filter(|d| !d.trim().is_empty())
+            .unwrap_or("Webhook endpoint")
+            .trim()
+            .to_string(),
+        secret,
+        active: true,
+        created_at: Utc::now(),
+    };
+    if let Err(e) = state.store.create_webhook(&sub) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    Redirect::to("/webhooks").into_response()
 }

@@ -13,7 +13,7 @@ use axum::Router;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
-use usignadoc_pdf::generate_signing_key;
+use usignadoc_pdf::load_or_generate_signing_key;
 use usignadoc_store::SqliteStore;
 
 use crate::state::AppState;
@@ -23,19 +23,31 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Web UI (100% pure Rust HTML rendering)
         .route("/", get(ui::dashboard))
         .route("/envelopes/demo", post(ui::create_demo_envelope))
+        .route("/envelopes/templates/{slug}", post(ui::create_from_template))
         .route("/envelopes/upload", post(ui::upload_envelope))
         .route("/envelopes/bulk", post(ui::bulk_send_form))
         .route("/envelopes/{id}", get(ui::envelope_detail))
+        .route("/envelopes/{id}/signers", post(ui::add_signer_form))
         .route(
             "/sign/{token}",
             get(ui::signing_portal).post(ui::submit_signature),
         )
+        .route(
+            "/webhooks",
+            get(ui::webhooks_page).post(ui::create_webhook_form),
+        )
         // REST API
         .route("/api/v1/health", get(api::health))
         .route("/api/v1/envelopes", get(api::list_envelopes))
+        .route("/api/v1/envelopes/{id}/signers", post(api::add_signer))
         .route("/api/v1/envelopes/{id}/audit", get(api::get_audit))
         .route("/api/v1/envelopes/{id}/pdf", get(api::download_pdf))
         .route("/api/v1/envelopes/{id}/verify-seal", get(api::verify_seal))
+        .route("/api/v1/sign/{token}", post(api::sign_envelope))
+        .route(
+            "/api/v1/webhooks",
+            get(api::list_webhooks).post(api::create_webhook),
+        )
         .layer(RequestBodyLimitLayer::new(25 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -48,6 +60,8 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let db_path = std::env::var("USIGNADOC_DB").unwrap_or_else(|_| "usignadoc.db".to_string());
+    let key_file =
+        std::env::var("USIGNADOC_KEY_FILE").unwrap_or_else(|_| "usignadoc.key.json".to_string());
     let addr: SocketAddr = std::env::var("USIGNADOC_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:3000".to_string())
         .parse()?;
@@ -55,7 +69,7 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|_| "whsec_dev_change_me".to_string());
 
     let store = SqliteStore::open(&db_path)?;
-    let signing_key = generate_signing_key();
+    let signing_key = load_or_generate_signing_key(&key_file)?;
     let state = Arc::new(AppState {
         store,
         signing_key,

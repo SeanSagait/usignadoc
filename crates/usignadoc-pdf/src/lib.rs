@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+use std::fs;
+use std::path::Path;
+
 use chrono::Utc;
 use ed25519_dalek::{Signature as EdSignature, Signer as EdSigner, SigningKey as EdSigningKey, Verifier as EdVerifier, VerifyingKey as EdVerifyingKey};
 use lopdf::content::{Content, Operation};
@@ -32,6 +35,12 @@ pub enum PdfError {
 
     #[error("serialization error: {0}")]
     Json(#[from] serde_json::Error),
+
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("invalid signing key format: {0}")]
+    InvalidKey(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +96,12 @@ struct PqcSigEnvelope {
     sealed_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedHybridKey {
+    classical_seed_hex: String,
+    pqc_seed_hex: String,
+}
+
 /// Generate a fresh Hybrid Ed25519 + ML-DSA-65 (NIST FIPS 204) signing keypair.
 pub fn generate_signing_key() -> HybridSigningKey {
     let mut csprng = rand::rngs::OsRng;
@@ -96,6 +111,50 @@ pub fn generate_signing_key() -> HybridSigningKey {
     let seed = B32::from(seed_bytes);
     let pqc = MlSigningKey::<MlDsa65>::from_seed(&seed);
     HybridSigningKey { classical, pqc }
+}
+
+/// Load a persistent Hybrid Ed25519 + ML-DSA-65 signing keypair from `path`,
+/// or generate and save a new one as JSON if the file does not exist yet.
+pub fn load_or_generate_signing_key(path: impl AsRef<Path>) -> Result<HybridSigningKey> {
+    let path = path.as_ref();
+    if path.exists() {
+        let raw = fs::read_to_string(path)?;
+        let persisted: PersistedHybridKey = serde_json::from_str(&raw)?;
+        let classical_bytes: [u8; 32] = hex::decode(&persisted.classical_seed_hex)
+            .map_err(|e| PdfError::InvalidKey(format!("bad classical seed hex: {e}")))?
+            .try_into()
+            .map_err(|_| PdfError::InvalidKey("classical seed must be 32 bytes".to_string()))?;
+        let pqc_bytes: [u8; 32] = hex::decode(&persisted.pqc_seed_hex)
+            .map_err(|e| PdfError::InvalidKey(format!("bad pqc seed hex: {e}")))?
+            .try_into()
+            .map_err(|_| PdfError::InvalidKey("pqc seed must be 32 bytes".to_string()))?;
+        let classical = EdSigningKey::from_bytes(&classical_bytes);
+        let pqc = MlSigningKey::<MlDsa65>::from_seed(&B32::from(pqc_bytes));
+        return Ok(HybridSigningKey { classical, pqc });
+    }
+
+    let mut csprng = rand::rngs::OsRng;
+    let mut classical_bytes = [0u8; 32];
+    let mut pqc_bytes = [0u8; 32];
+    csprng.fill_bytes(&mut classical_bytes);
+    csprng.fill_bytes(&mut pqc_bytes);
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+
+    let persisted = PersistedHybridKey {
+        classical_seed_hex: hex::encode(classical_bytes),
+        pqc_seed_hex: hex::encode(pqc_bytes),
+    };
+    let json = serde_json::to_string_pretty(&persisted)?;
+    fs::write(path, json)?;
+
+    let classical = EdSigningKey::from_bytes(&classical_bytes);
+    let pqc = MlSigningKey::<MlDsa65>::from_seed(&B32::from(pqc_bytes));
+    Ok(HybridSigningKey { classical, pqc })
 }
 
 /// Generate a minimal valid single-page PDF in pure Rust (great for demos and tests).
@@ -731,5 +790,22 @@ mod tests {
         // Flip a byte inside the PDF body covered by both ByteRanges
         sealed[10] ^= 0xFF;
         assert!(verify_pdf_seal(&sealed).is_err());
+    }
+
+    #[test]
+    fn persistent_key_load_save_roundtrip() {
+        let path = std::env::temp_dir().join(format!("usignadoc-test-{}.key.json", Uuid::new_v4()));
+        let key1 = load_or_generate_signing_key(&path).unwrap();
+        let key2 = load_or_generate_signing_key(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(
+            key1.classical.verifying_key().to_bytes(),
+            key2.classical.verifying_key().to_bytes()
+        );
+        assert_eq!(
+            key1.pqc.expanded_key().verifying_key().encode().as_slice(),
+            key2.pqc.expanded_key().verifying_key().encode().as_slice()
+        );
     }
 }

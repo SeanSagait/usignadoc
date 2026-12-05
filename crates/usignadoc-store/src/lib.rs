@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use usignadoc_core::audit::GENESIS_HASH;
 use usignadoc_core::{
@@ -86,7 +87,50 @@ CREATE TABLE IF NOT EXISTS audit_entries (
     UNIQUE(envelope_id, seq),
     FOREIGN KEY(envelope_id) REFERENCES envelopes(id)
 );
+
+CREATE TABLE IF NOT EXISTS webhooks (
+    id TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    description TEXT NOT NULL,
+    secret TEXT NOT NULL,
+    active INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id TEXT PRIMARY KEY,
+    webhook_id TEXT NOT NULL,
+    event TEXT NOT NULL,
+    envelope_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    signature TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(webhook_id) REFERENCES webhooks(id)
+);
 "#;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookSubscription {
+    pub id: Uuid,
+    pub url: String,
+    pub description: String,
+    pub secret: String,
+    pub active: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebhookDelivery {
+    pub id: Uuid,
+    pub webhook_id: Uuid,
+    pub event: String,
+    pub envelope_id: Uuid,
+    pub payload_json: String,
+    pub signature: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
 
 #[derive(Debug)]
 pub struct SqliteStore {
@@ -513,6 +557,108 @@ impl SqliteStore {
         }
         Ok(out)
     }
+
+    pub fn create_webhook(&self, sub: &WebhookSubscription) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO webhooks (id, url, description, secret, active, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                sub.id.to_string(),
+                sub.url,
+                sub.description,
+                sub.secret,
+                if sub.active { 1i64 } else { 0i64 },
+                sub.created_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_webhooks(&self) -> Result<Vec<WebhookSubscription>> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, url, description, secret, active, created_at
+             FROM webhooks ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let r = row?;
+            out.push(WebhookSubscription {
+                id: parse_uuid(&r.0)?,
+                url: r.1,
+                description: r.2,
+                secret: r.3,
+                active: r.4 != 0,
+                created_at: parse_dt(&r.5)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn record_webhook_delivery(&self, delivery: &WebhookDelivery) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO webhook_deliveries (id, webhook_id, event, envelope_id, payload_json, signature, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                delivery.id.to_string(),
+                delivery.webhook_id.to_string(),
+                delivery.event,
+                delivery.envelope_id.to_string(),
+                delivery.payload_json,
+                delivery.signature,
+                delivery.status,
+                delivery.created_at.to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_webhook_deliveries(&self, limit: usize) -> Result<Vec<WebhookDelivery>> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, webhook_id, event, envelope_id, payload_json, signature, status, created_at
+             FROM webhook_deliveries ORDER BY created_at DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
+                row.get::<_, String>(6)?,
+                row.get::<_, String>(7)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let r = row?;
+            out.push(WebhookDelivery {
+                id: parse_uuid(&r.0)?,
+                webhook_id: parse_uuid(&r.1)?,
+                event: r.2,
+                envelope_id: parse_uuid(&r.3)?,
+                payload_json: r.4,
+                signature: r.5,
+                status: r.6,
+                created_at: parse_dt(&r.7)?,
+            });
+        }
+        Ok(out)
+    }
 }
 
 fn parse_uuid(s: &str) -> Result<Uuid> {
@@ -555,5 +701,46 @@ mod tests {
         let chain = store.list_audit_entries(env.id).unwrap();
         assert_eq!(chain.len(), 2);
         verify_audit_chain(&chain).unwrap();
+    }
+
+    #[test]
+    fn store_webhooks_and_deliveries() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sub = WebhookSubscription {
+            id: Uuid::new_v4(),
+            url: "https://hooks.example.com/usignadoc".to_string(),
+            description: "Production CRM".to_string(),
+            secret: "whsec_test_secret".to_string(),
+            active: true,
+            created_at: Utc::now(),
+        };
+        store.create_webhook(&sub).unwrap();
+        let subs = store.list_webhooks().unwrap();
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].url, sub.url);
+        assert!(subs[0].active);
+
+        let body = r#"{"event":"envelope_completed"}"#;
+        let sig = usignadoc_core::sign_webhook_payload(sub.secret.as_bytes(), body.as_bytes());
+        let delivery = WebhookDelivery {
+            id: Uuid::new_v4(),
+            webhook_id: sub.id,
+            event: "envelope_completed".to_string(),
+            envelope_id: Uuid::new_v4(),
+            payload_json: body.to_string(),
+            signature: sig.clone(),
+            status: "recorded".to_string(),
+            created_at: Utc::now(),
+        };
+        store.record_webhook_delivery(&delivery).unwrap();
+
+        let deliveries = store.list_webhook_deliveries(20).unwrap();
+        assert_eq!(deliveries.len(), 1);
+        assert_eq!(deliveries[0].signature, sig);
+        assert!(usignadoc_core::verify_webhook_signature(
+            sub.secret.as_bytes(),
+            deliveries[0].payload_json.as_bytes(),
+            &deliveries[0].signature
+        ));
     }
 }
