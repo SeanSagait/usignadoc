@@ -429,6 +429,15 @@ impl SqliteStore {
         Ok(())
     }
 
+    pub fn mark_signer_declined(&self, signer_id: Uuid) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        conn.execute(
+            "UPDATE signers SET status = ?1 WHERE id = ?2",
+            params![SignerStatus::Declined.as_str(), signer_id.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn add_field(&self, field: &SignatureField) -> Result<()> {
         let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
         conn.execute(

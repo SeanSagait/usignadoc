@@ -617,6 +617,10 @@ pub async fn envelope_detail(
     for s in &signers {
         let action_btn = if s.status == SignerStatus::Signed {
             "<span class=\"badge badge-completed\">Completed</span>".to_string()
+        } else if s.status == SignerStatus::Declined {
+            "<span class=\"badge\">Declined</span>".to_string()
+        } else if env.status == EnvelopeStatus::Voided {
+            "<span class=\"badge\">Voided</span>".to_string()
         } else {
             format!(
                 "<a href=\"/sign/{tok}\" class=\"btn btn-accent btn-sm\">Open Signing Portal {ICON_ARROW_RIGHT}</a>",
@@ -670,6 +674,11 @@ pub async fn envelope_detail(
                 r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/verify-seal" target="_blank">{ICON_SHIELD_CHECK} Verify Seal JSON</a>
 <a class="btn btn-primary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download Sealed PDF</a>"#
             )
+        } else if env.status != EnvelopeStatus::Voided {
+            format!(
+                r#"<form action="/envelopes/{id}/void" method="post" style="display:inline"><button type="submit" class="btn btn-secondary">Void Envelope</button></form>
+<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
+            )
         } else {
             format!(
                 r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
@@ -691,6 +700,12 @@ pub async fn envelope_detail(
 </div>"#,
             sh = &sealed_hash[..16.min(sealed_hash.len())]
         )
+    } else if env.status == EnvelopeStatus::Voided {
+        r#"<div class="signer-card">
+  <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--text)">Envelope Voided</div>
+  <div style="font-size:12px;color:var(--text-muted);margin-top:4px">This envelope has been voided. Signing links are disabled and no further signatures will be accepted.</div>
+</div>"#
+            .to_string()
     } else {
         r#"<div class="signer-card">
   <div style="display:flex;align-items:center;gap:8px;font-weight:600;color:var(--text)">Awaiting Signatures</div>
@@ -699,7 +714,7 @@ pub async fn envelope_detail(
             .to_string()
     };
 
-    let add_signer_section = if env.status != EnvelopeStatus::Completed {
+    let add_signer_section = if env.status != EnvelopeStatus::Completed && env.status != EnvelopeStatus::Voided {
         format!(
             r#"<div class="card-body" style="border-top:1px solid var(--border)">
   <form action="/envelopes/{id}/signers" method="post">
@@ -805,6 +820,36 @@ pub async fn signing_portal(
         .filter(|f| f.signer_id == signer.id)
         .collect();
 
+    if env.status == EnvelopeStatus::Voided {
+        let body = format!(
+            r#"<div style="max-width:520px;margin:80px auto;padding:0 20px">
+  <div class="card">
+    <div class="card-body" style="text-align:center;padding:36px 28px">
+      <h1 style="margin:0 0 8px;font-size:20px">Envelope Voided</h1>
+      <p style="color:var(--text-secondary);margin:0"><strong>{title}</strong> has been voided by the sender and can no longer be signed.</p>
+    </div>
+  </div>
+</div>"#,
+            title = esc(&env.title),
+        );
+        return standalone_shell("Envelope Voided", &body).into_response();
+    }
+
+    if signer.status == SignerStatus::Declined {
+        let body = format!(
+            r#"<div style="max-width:520px;margin:80px auto;padding:0 20px">
+  <div class="card">
+    <div class="card-body" style="text-align:center;padding:36px 28px">
+      <h1 style="margin:0 0 8px;font-size:20px">Signature Declined</h1>
+      <p style="color:var(--text-secondary);margin:0">You have declined to sign <strong>{title}</strong>. This signing link is now closed.</p>
+    </div>
+  </div>
+</div>"#,
+            title = esc(&env.title),
+        );
+        return standalone_shell("Declined", &body).into_response();
+    }
+
     if signer.status == SignerStatus::Signed {
         let body = format!(
             r#"<div style="max-width:520px;margin:80px auto;padding:0 20px">
@@ -868,6 +913,9 @@ pub async fn signing_portal(
       </div>
       <button type="submit" class="btn btn-accent btn-lg" style="margin-top:8px">{ICON_SHIELD_CHECK} Adopt Signature &amp; Sign</button>
     </form>
+    <form action="/sign/{token}/decline" method="post" style="margin-top:8px">
+      <button type="submit" class="btn btn-secondary" style="width:100%">Decline to Sign</button>
+    </form>
   </aside>
 </div>"#,
         title = esc(&env.title),
@@ -895,6 +943,15 @@ pub async fn submit_signature(
         Ok(e) => e,
         Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
     };
+    if env.status == EnvelopeStatus::Voided {
+        return (StatusCode::CONFLICT, "Envelope has been voided").into_response();
+    }
+    if signer.status == SignerStatus::Signed {
+        return (StatusCode::CONFLICT, "Signer has already signed").into_response();
+    }
+    if signer.status == SignerStatus::Declined {
+        return (StatusCode::CONFLICT, "Signer has declined to sign").into_response();
+    }
 
     let ua = headers
         .get(header::USER_AGENT)
@@ -971,6 +1028,83 @@ pub async fn submit_signature(
     Redirect::to(&format!("/envelopes/{}", env.id)).into_response()
 }
 
+pub async fn decline_signature(
+    State(state): State<SharedState>,
+    Path(token): Path<String>,
+) -> Response {
+    let signer = match state.store.get_signer_by_token(&token) {
+        Ok(s) => s,
+        Err(_) => return (StatusCode::NOT_FOUND, "Invalid signing link").into_response(),
+    };
+    let env = match state.store.get_envelope(signer.envelope_id) {
+        Ok(e) => e,
+        Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
+    };
+    if env.status == EnvelopeStatus::Completed || env.status == EnvelopeStatus::Voided {
+        return (
+            StatusCode::CONFLICT,
+            "Cannot decline a completed or voided envelope",
+        )
+            .into_response();
+    }
+    if signer.status == SignerStatus::Signed {
+        return (StatusCode::CONFLICT, "Signer has already signed").into_response();
+    }
+    if signer.status == SignerStatus::Declined {
+        return Redirect::to(&format!("/sign/{token}")).into_response();
+    }
+
+    if let Err(e) = state.store.mark_signer_declined(signer.id) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    let _ = state.record_audit(
+        env.id,
+        &signer.email,
+        AuditAction::SignerDeclined,
+        r#"{"method":"web_portal"}"#,
+    );
+
+    Redirect::to(&format!("/sign/{token}")).into_response()
+}
+
+pub async fn void_envelope(State(state): State<SharedState>, Path(id): Path<Uuid>) -> Response {
+    let env = match state.store.get_envelope(id) {
+        Ok(e) => e,
+        Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
+    };
+    if env.status == EnvelopeStatus::Completed {
+        return (
+            StatusCode::CONFLICT,
+            "Cannot void a completed and sealed envelope",
+        )
+            .into_response();
+    }
+    if env.status == EnvelopeStatus::Voided {
+        return Redirect::to(&format!("/envelopes/{id}")).into_response();
+    }
+
+    if let Err(e) = state.store.update_envelope_status(id, EnvelopeStatus::Voided) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+    let _ = state.record_audit(
+        id,
+        &env.owner_email,
+        AuditAction::EnvelopeVoided,
+        r#"{"method":"web_ui"}"#,
+    );
+    state.dispatch_webhook(
+        WebhookEvent::EnvelopeVoided,
+        id,
+        serde_json::json!({
+            "envelope_id": id,
+            "title": env.title,
+            "method": "web_ui"
+        }),
+    );
+
+    Redirect::to(&format!("/envelopes/{id}")).into_response()
+}
+
 #[derive(serde::Deserialize)]
 pub struct AddSignerForm {
     name: String,
@@ -987,7 +1121,7 @@ pub async fn add_signer_form(
         Ok(e) => e,
         Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
     };
-    if env.status == EnvelopeStatus::Completed {
+    if env.status == EnvelopeStatus::Completed || env.status == EnvelopeStatus::Voided {
         return Redirect::to(&format!("/envelopes/{id}")).into_response();
     }
     if form.name.trim().is_empty() || form.email.trim().is_empty() {

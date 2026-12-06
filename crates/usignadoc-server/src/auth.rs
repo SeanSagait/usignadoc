@@ -503,6 +503,49 @@ pub async fn require_auth(
     }
 }
 
+/// Constant-time byte slice equality check for API keys and secrets.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Axum middleware that enforces `Authorization: Bearer <USIGNADOC_API_KEY>` on `/api/v1/*`
+/// routes when `USIGNADOC_API_KEY` is configured. Remains open when unset for local development.
+pub async fn require_api_key(
+    State(state): State<SharedState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let Some(expected) = state.api_key.as_deref() else {
+        return next.run(req).await;
+    };
+
+    let provided = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "));
+
+    match provided {
+        Some(token) if constant_time_eq(token.as_bytes(), expected.as_bytes()) => {
+            next.run(req).await
+        }
+        _ => (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(serde_json::json!({
+                "error": "Unauthorized: valid Authorization: Bearer <USIGNADOC_API_KEY> required"
+            })),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

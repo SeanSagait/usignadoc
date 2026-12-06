@@ -21,13 +21,23 @@ use crate::state::SharedState;
 #[derive(Serialize)]
 pub struct HealthResponse {
     status: &'static str,
-    engine: &'static str,
+    version: &'static str,
+    seal_algorithm: &'static str,
+    oidc_enabled: bool,
+    api_key_enabled: bool,
+    siem_enabled: bool,
+    blob_mode: String,
 }
 
-pub async fn health() -> Json<HealthResponse> {
+pub async fn health(State(state): State<SharedState>) -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
-        engine: "usignadoc-100-percent-safe-rust",
+        version: env!("CARGO_PKG_VERSION"),
+        seal_algorithm: "Hybrid-TwoField-Ed25519-ML-DSA-65-SHA384-v1",
+        oidc_enabled: state.oidc.is_some(),
+        api_key_enabled: state.api_key.is_some(),
+        siem_enabled: state.siem_url.is_some(),
+        blob_mode: state.blob_mode.clone(),
     })
 }
 
@@ -135,10 +145,10 @@ pub async fn add_signer(
         Ok(e) => e,
         Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
     };
-    if env.status == EnvelopeStatus::Completed {
+    if env.status == EnvelopeStatus::Completed || env.status == EnvelopeStatus::Voided {
         return (
             StatusCode::CONFLICT,
-            "Cannot add signers to a completed and sealed envelope",
+            "Cannot add signers to a completed or voided envelope",
         )
             .into_response();
     }
@@ -251,8 +261,14 @@ pub async fn sign_envelope(
         Ok(e) => e,
         Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
     };
+    if env.status == EnvelopeStatus::Voided {
+        return (StatusCode::CONFLICT, "Envelope has been voided").into_response();
+    }
     if signer.status == SignerStatus::Signed {
         return (StatusCode::CONFLICT, "Signer has already signed").into_response();
+    }
+    if signer.status == SignerStatus::Declined {
+        return (StatusCode::CONFLICT, "Signer has declined to sign").into_response();
     }
 
     let ua = headers
@@ -356,6 +372,55 @@ pub async fn sign_envelope(
         signer_id: signer.id,
         sealed,
         sealed_pdf_sha256,
+    })
+    .into_response()
+}
+
+#[derive(Serialize)]
+struct VoidEnvelopeResponse {
+    envelope_id: Uuid,
+    status: &'static str,
+}
+
+pub async fn void_envelope(State(state): State<SharedState>, Path(id): Path<Uuid>) -> Response {
+    let env = match state.store.get_envelope(id) {
+        Ok(e) => e,
+        Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
+    };
+    if env.status == EnvelopeStatus::Completed {
+        return (
+            StatusCode::CONFLICT,
+            "Cannot void a completed and sealed envelope",
+        )
+            .into_response();
+    }
+    if env.status == EnvelopeStatus::Voided {
+        return (StatusCode::CONFLICT, "Envelope is already voided").into_response();
+    }
+
+    if let Err(e) = state.store.update_envelope_status(id, EnvelopeStatus::Voided) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    }
+
+    let _ = state.record_audit(
+        id,
+        &env.owner_email,
+        AuditAction::EnvelopeVoided,
+        r#"{"method":"rest_api"}"#,
+    );
+    state.dispatch_webhook(
+        WebhookEvent::EnvelopeVoided,
+        id,
+        serde_json::json!({
+            "envelope_id": id,
+            "title": env.title,
+            "method": "rest_api"
+        }),
+    );
+
+    Json(VoidEnvelopeResponse {
+        envelope_id: id,
+        status: "voided",
     })
     .into_response()
 }

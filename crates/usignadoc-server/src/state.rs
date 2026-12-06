@@ -21,8 +21,10 @@ const RESEND_API_URL: &str = "https://api.resend.com/emails";
 pub struct AppState {
     pub store: Arc<SqliteStore>,
     pub blobs: Arc<dyn BlobStore>,
+    pub blob_mode: String,
     pub signing_key: HybridSigningKey,
     pub webhook_secret: String,
+    pub api_key: Option<String>,
     pub http_client: reqwest::Client,
     pub siem_url: Option<String>,
     pub siem_token: Option<String>,
@@ -366,8 +368,10 @@ mod tests {
         let state = Arc::new(AppState {
             store,
             blobs,
+            blob_mode: "inline_sqlite".to_string(),
             signing_key: usignadoc_pdf::generate_signing_key(),
             webhook_secret: "whsec_default".to_string(),
+            api_key: None,
             http_client: AppState::build_http_client().unwrap(),
             siem_url: None,
             siem_token: None,
@@ -463,8 +467,10 @@ mod tests {
         let state = AppState {
             store,
             blobs,
+            blob_mode: "inline_sqlite".to_string(),
             signing_key: usignadoc_pdf::generate_signing_key(),
             webhook_secret: "whsec_default".to_string(),
+            api_key: None,
             http_client: AppState::build_http_client().unwrap(),
             siem_url: Some(format!("http://{addr}/ingest")),
             siem_token: Some("siem_secret_token_123".to_string()),
