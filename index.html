@@ -119,7 +119,7 @@ footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: cente
     <p>A single-binary, zero-per-seat Rust e-signature platform deployed in your own cloud. Unlimited senders, unlimited envelopes, hash-chained audit logs, and post-quantum hybrid PDF seals.</p>
     <div class="hero-cta">
       <a href="#roi" class="btn btn-accent">Calculate Your Savings</a>
-      <a href="https://github.com/SeanSagait/usignadoc" target="_blank" class="btn btn-secondary">View Source on GitHub</a>
+      <a href="#pricing" class="btn btn-secondary">View Commercial Plans</a>
     </div>
     <div class="trust-bar">
       <span>✓ Zero per-seat fees</span>
@@ -187,20 +187,20 @@ footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: cente
   </section>
 
   <section id="pricing">
-    <h2 class="section-title">Simple, flat-rate pricing</h2>
-    <p class="section-sub">Self-host the open-source binary for free, or let us deploy and manage your private instance in 48 hours.</p>
+    <h2 class="section-title">Simple, flat-rate commercial pricing</h2>
+    <p class="section-sub">Zero per-seat fees. Unlimited senders and unlimited envelopes on every plan.</p>
     <div class="grid-3">
       <div class="card">
-        <h3>Self-Hosted Open Source</h3>
-        <div class="price">$0 <span>/ forever</span></div>
-        <p>Deploy the single Rust binary yourself on any Linux/Windows server.</p>
+        <h3>Self-Hosted License</h3>
+        <div class="price">$99 <span>/ mo</span></div>
+        <p>Commercial license to run the single Rust binary on your own infrastructure.</p>
         <ul class="list">
           <li>Unlimited seats &amp; envelopes</li>
           <li>Hybrid Ed25519 + ML-DSA-65 seals</li>
           <li>OIDC SSO, Webhooks &amp; REST API</li>
-          <li>MIT Licensed source code</li>
+          <li>Commercial updates &amp; email support</li>
         </ul>
-        <a href="https://github.com/SeanSagait/usignadoc" target="_blank" class="btn btn-secondary" style="width:100%">Clone on GitHub</a>
+        <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Self-Hosted%20License" class="btn btn-secondary" style="width:100%">Get Commercial License</a>
       </div>
 
       <div class="card" style="border-color:var(--accent);box-shadow:0 6px 24px rgba(37,99,235,0.1)">
@@ -228,16 +228,6 @@ footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: cente
         </ul>
         <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Enterprise%20Inquiry" class="btn btn-primary" style="width:100%">Contact Sales</a>
       </div>
-    </div>
-  </section>
-
-  <section>
-    <div class="card">
-      <h3 style="margin-bottom:12px">Run locally in 30 seconds</h3>
-      <pre>git clone https://github.com/SeanSagait/usignadoc.git
-cd usignadoc
-cargo run -p usignadoc-server
-# Open http://127.0.0.1:3000</pre>
     </div>
   </section>
 </main>
