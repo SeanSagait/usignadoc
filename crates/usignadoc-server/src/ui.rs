@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{Multipart, Path, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Form;
@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use crate::design::{
     ICON_ARROW_RIGHT, ICON_CHECK_CIRCLE, ICON_CLOCK, ICON_DOWNLOAD, ICON_FILE_TEXT, ICON_LOCK,
-    ICON_SHIELD_CHECK, ICON_SPARKLES, ICON_UPLOAD, ICON_USERS, app_shell, esc, standalone_shell,
-    stat_card, status_badge,
+    ICON_PEN_TOOL, ICON_SHIELD_CHECK, ICON_SPARKLES, ICON_UPLOAD, ICON_USERS, app_shell, esc,
+    standalone_shell, stat_card, status_badge,
 };
 use crate::state::SharedState;
 
@@ -1373,4 +1373,166 @@ pub async fn create_webhook_form(
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
     Redirect::to("/webhooks").into_response()
+}
+
+#[derive(serde::Deserialize)]
+pub struct RoiQuery {
+    pub seats: Option<u32>,
+    pub plan: Option<String>,
+}
+
+fn format_usd(amount: i64) -> String {
+    let negative = amount < 0;
+    let digits = amount.unsigned_abs().to_string();
+    let mut formatted = String::with_capacity(digits.len() + digits.len() / 3 + 2);
+    if negative {
+        formatted.push('-');
+    }
+    formatted.push('$');
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            formatted.push(',');
+        }
+        formatted.push(ch);
+    }
+    formatted
+}
+
+pub async fn roi_calculator(Query(q): Query<RoiQuery>) -> Response {
+    let seats = q.seats.unwrap_or(15).clamp(5, 200);
+    let plan = match q.plan.as_deref() {
+        Some("standard") => "standard",
+        _ => "pro",
+    };
+    let (plan_name, per_seat_mo): (&str, i64) = if plan == "standard" {
+        ("DocuSign Standard", 30)
+    } else {
+        ("DocuSign Business Pro", 45)
+    };
+
+    let docusign_annual = i64::from(seats) * per_seat_mo * 12;
+    let docusign_two_year = docusign_annual * 2;
+    let usignadoc_year1: i64 = 2_000 + (250 * 12);
+    let usignadoc_year2: i64 = 3_000;
+    let two_year_savings = docusign_two_year - (usignadoc_year1 + usignadoc_year2);
+
+    let pro_selected = if plan == "pro" { " selected" } else { "" };
+    let std_selected = if plan == "standard" { " selected" } else { "" };
+
+    let stats_html = format!(
+        r#"<div class="stats-grid">{s1}{s2}{s3}{s4}</div>"#,
+        s1 = stat_card(
+            "Current Annual DocuSign Cost",
+            &format_usd(docusign_annual),
+            &format!("{seats} seats \u{00d7} ${per_seat_mo}/mo ({plan_name})"),
+            ICON_CLOCK,
+        ),
+        s2 = stat_card(
+            "Usignadoc Year 1 ($2,000 + $250/mo)",
+            &format_usd(usignadoc_year1),
+            "Private deployment + unlimited seats",
+            ICON_SHIELD_CHECK,
+        ),
+        s3 = stat_card(
+            "Usignadoc Year 2+ ($3,000/yr)",
+            &format_usd(usignadoc_year2),
+            "Flat $250/mo \u{2014} zero per-seat fees",
+            ICON_CHECK_CIRCLE,
+        ),
+        s4 = stat_card(
+            "2-Year Net Savings",
+            &format_usd(two_year_savings),
+            &format!("vs. {} over 24 months", format_usd(docusign_two_year)),
+            ICON_SPARKLES,
+        ),
+    );
+
+    let body = format!(
+        r#"<header class="topbar">
+  <a href="/" class="brand" style="padding:0">
+    <span class="brand-mark">{ICON_PEN_TOOL}</span>
+    <span>Usignadoc</span>
+  </a>
+  <div class="topbar-actions">
+    <a href="/" class="btn btn-primary">Try Live Demo {ICON_ARROW_RIGHT}</a>
+  </div>
+</header>
+<main class="content" style="max-width:1040px;padding-top:36px;padding-bottom:56px">
+  <div style="display:flex;flex-direction:column;gap:8px;max-width:720px">
+    <span class="badge badge-completed" style="width:fit-content">Zero Per-Seat Fees &bull; 100% Safe Rust</span>
+    <h1 style="margin:4px 0 0;font-size:32px;line-height:1.15;letter-spacing:-0.03em">
+      Calculate your DocuSign savings in seconds.
+    </h1>
+    <p style="margin:0;font-size:15px;color:var(--text-secondary)">
+      Replace per-seat SaaS e-signature bills with a private, self-hosted Rust engine featuring hybrid post-quantum PAdES seals (Ed25519 + ML-DSA-65) and hash-chained audit trails.
+    </p>
+  </div>
+
+  <section class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Interactive ROI Calculator</h2>
+        <p class="card-desc">Adjust your team size and current plan to compute exact 2-year savings.</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <form method="get" action="/roi" style="display:grid;grid-template-columns:1fr 1.2fr auto;gap:16px;align-items:end">
+        <div class="field" style="margin-bottom:0">
+          <label for="seats">Team Sender Seats (5 &ndash; 200)</label>
+          <input id="seats" class="input" type="number" name="seats" min="5" max="200" value="{seats}" required>
+        </div>
+        <div class="field" style="margin-bottom:0">
+          <label for="plan">Current Plan</label>
+          <select id="plan" class="input" name="plan">
+            <option value="pro"{pro_selected}>DocuSign Business Pro ($45/seat/mo)</option>
+            <option value="standard"{std_selected}>DocuSign Standard ($30/seat/mo)</option>
+          </select>
+        </div>
+        <button type="submit" class="btn btn-primary" style="height:38px">Calculate Savings</button>
+      </form>
+    </div>
+  </section>
+
+  {stats_html}
+
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Try Live Demo</h2>
+          <p class="card-desc">Test the full signing &amp; cryptographic sealing pipeline right now.</p>
+        </div>
+        {ICON_SPARKLES}
+      </div>
+      <div class="card-body" style="display:flex;flex-direction:column;gap:14px">
+        <p style="margin:0;color:var(--text-secondary)">
+          Create a sample NDA, send signing links, inspect the hash-chained audit trail, and verify hybrid Ed25519 + ML-DSA-65 PDF seals directly in the live workspace.
+        </p>
+        <a href="/" class="btn btn-primary btn-lg">Try Live Demo {ICON_ARROW_RIGHT}</a>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Book Private Deployment</h2>
+          <p class="card-desc">$2,000 one-time setup &bull; $250/mo flat rate &bull; Unlimited seats</p>
+        </div>
+        {ICON_SHIELD_CHECK}
+      </div>
+      <div class="card-body" style="display:flex;flex-direction:column;gap:12px">
+        <ul style="margin:0;padding-left:18px;color:var(--text-secondary);display:flex;flex-direction:column;gap:6px">
+          <li>Dedicated single-binary deployment in your VPC or on-prem</li>
+          <li>OIDC SSO (Okta, Entra ID, Google Workspace) &amp; SIEM streaming</li>
+          <li>Unlimited team senders, envelopes, templates, and REST API calls</li>
+          <li>100% Safe Rust (<span class="mono">#![forbid(unsafe_code)]</span>) with full data ownership</li>
+        </ul>
+        <a href="mailto:deploy@usignadoc.com?subject=Private%20Deployment%20Inquiry%20({seats}%20seats)" class="btn btn-secondary btn-lg">Book Private Deployment {ICON_ARROW_RIGHT}</a>
+      </div>
+    </section>
+  </div>
+</main>"#
+    );
+
+    standalone_shell("ROI Calculator & Private Deployment", &body).into_response()
 }

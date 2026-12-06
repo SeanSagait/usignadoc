@@ -276,7 +276,7 @@ tbody tr:hover { background: #fafafa; }
 .split-detail { display: grid; grid-template-columns: 1.45fr 1fr; gap: 22px; align-items: start; }
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .field label { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
-.input, textarea {
+.input, select, textarea {
   width: 100%;
   padding: 9px 12px;
   border: 1px solid var(--border);
@@ -287,7 +287,7 @@ tbody tr:hover { background: #fafafa; }
   font-size: 13px;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.input:focus, textarea:focus {
+.input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
@@ -432,6 +432,7 @@ pub fn app_shell(title: &str, active_nav: &str, topbar_actions: &str, content: &
       <a href="/#upload" class="{nav_upload}">{ICON_UPLOAD} Send Document</a>
       <a href="/#bulk" class="{nav_bulk}">{ICON_USERS} CSV Bulk Send</a>
       <a href="/webhooks" class="{nav_webhooks}">{ICON_LOCK} Webhooks</a>
+      <a href="/roi" class="{nav_roi}">{ICON_CHECK_CIRCLE} ROI Calculator</a>
       <a href="/api/v1/envelopes" class="nav-item" target="_blank">{ICON_SHIELD_CHECK} REST API</a>
     </nav>
     <div class="sidebar-footer">
@@ -456,6 +457,7 @@ pub fn app_shell(title: &str, active_nav: &str, topbar_actions: &str, content: &
         nav_upload = nav_class("upload"),
         nav_bulk = nav_class("bulk"),
         nav_webhooks = nav_class("webhooks"),
+        nav_roi = nav_class("roi"),
         topbar_actions = topbar_actions,
         content = content,
     ))

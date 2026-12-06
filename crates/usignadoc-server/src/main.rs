@@ -70,6 +70,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(ui::signing_portal).post(ui::submit_signature),
         )
         .route("/sign/{token}/decline", post(ui::decline_signature))
+        // Public ROI calculator & private deployment landing page
+        .route("/roi", get(ui::roi_calculator))
         // Public health check endpoint
         .route("/api/v1/health", get(api::health))
         .layer(RequestBodyLimitLayer::new(25 * 1024 * 1024))
@@ -457,6 +459,27 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ui_sign_resp.status(), reqwest::StatusCode::CONFLICT);
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn roi_calculator_is_public_and_computes_savings() {
+        let state = test_state(Some("sk_live_super_secret"));
+        let (addr, handle) = spawn_app(state).await;
+        let client = reqwest::Client::new();
+
+        let resp = client
+            .get(format!("http://{addr}/roi?seats=25&plan=pro"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let body = resp.text().await.unwrap();
+        assert!(body.contains("$19,000"), "expected $19,000 in ROI output");
+        assert!(body.contains("$13,500"), "expected $13,500 annual DocuSign cost");
+        assert!(body.contains("$5,000"), "expected $5,000 Year 1 cost");
+        assert!(body.contains("$3,000"), "expected $3,000 Year 2+ cost");
 
         handle.abort();
     }
