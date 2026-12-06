@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+pub mod blob;
+
+pub use blob::{
+    BlobError, BlobResult, BlobStore, InlineSqliteBlobStore, LocalFsBlobStore, pdf_blob_key,
+};
+
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -257,6 +263,20 @@ impl SqliteStore {
             .optional()?
             .flatten();
         bytes.ok_or_else(|| StoreError::NotFound(format!("pdf for envelope {id}")))
+    }
+
+    pub fn set_envelope_pdf(&self, id: Uuid, sealed: bool, bytes: &[u8]) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let col = if sealed { "sealed_pdf" } else { "original_pdf" };
+        let sql = format!("UPDATE envelopes SET {col} = ?1, updated_at = ?2 WHERE id = ?3");
+        let updated = conn.execute(
+            &sql,
+            params![bytes, Utc::now().to_rfc3339(), id.to_string()],
+        )?;
+        if updated == 0 {
+            return Err(StoreError::NotFound(format!("envelope {id}")));
+        }
+        Ok(())
     }
 
     pub fn update_envelope_status(&self, id: Uuid, status: EnvelopeStatus) -> Result<()> {

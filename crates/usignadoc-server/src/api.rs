@@ -60,10 +60,10 @@ pub async fn get_audit(State(state): State<SharedState>, Path(id): Path<Uuid>) -
 }
 
 pub async fn download_pdf(State(state): State<SharedState>, Path(id): Path<Uuid>) -> Response {
-    let pdf = state
-        .store
-        .get_envelope_pdf(id, true)
-        .or_else(|_| state.store.get_envelope_pdf(id, false));
+    let pdf = match state.load_pdf(id, true).await {
+        Ok(b) => Ok(b),
+        Err(_) => state.load_pdf(id, false).await,
+    };
 
     match pdf {
         Ok(bytes) => (
@@ -83,7 +83,7 @@ pub async fn download_pdf(State(state): State<SharedState>, Path(id): Path<Uuid>
 }
 
 pub async fn verify_seal(State(state): State<SharedState>, Path(id): Path<Uuid>) -> Response {
-    let sealed_pdf = match state.store.get_envelope_pdf(id, true) {
+    let sealed_pdf = match state.load_pdf(id, true).await {
         Ok(b) => b,
         Err(_) => {
             return (
@@ -309,7 +309,7 @@ pub async fn sign_envelope(
     let mut sealed_pdf_sha256 = None;
 
     if all_signed {
-        if let Ok(orig_pdf) = state.store.get_envelope_pdf(env.id, false) {
+        if let Ok(orig_pdf) = state.load_pdf(env.id, false).await {
             let updated_fields = state.store.list_fields(env.id).unwrap_or_default();
             let audit = state.store.list_audit_entries(env.id).unwrap_or_default();
             if let Ok((sealed_pdf, seal_meta)) = seal_pdf(
@@ -321,7 +321,7 @@ pub async fn sign_envelope(
                 &state.signing_key,
             ) {
                 let sealed_hash = sha256_hex(&sealed_pdf);
-                let _ = state.store.save_sealed_pdf(env.id, &sealed_pdf, &sealed_hash);
+                let _ = state.save_sealed_pdf(env.id, &sealed_pdf, &sealed_hash).await;
                 let _ = state.record_audit(
                     env.id,
                     "system",

@@ -3,20 +3,24 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::http::HeaderMap;
 use chrono::Utc;
 use usignadoc_core::{
-    AuditAction, AuditEntry, Signer, WebhookEvent, WebhookPayload, sign_webhook_payload,
+    AuditAction, AuditEntry, Envelope, Signer, WebhookEvent, WebhookPayload, sign_webhook_payload,
 };
 use usignadoc_pdf::HybridSigningKey;
-use usignadoc_store::{SqliteStore, WebhookDelivery};
+use usignadoc_store::{BlobStore, SqliteStore, WebhookDelivery, pdf_blob_key};
 use uuid::Uuid;
+
+use crate::auth::{OidcAuth, SessionClaims, extract_session_from_headers};
 
 const HTTP_TIMEOUT_SECS: u64 = 10;
 const RESEND_API_URL: &str = "https://api.resend.com/emails";
 
 #[derive(Debug)]
 pub struct AppState {
-    pub store: SqliteStore,
+    pub store: Arc<SqliteStore>,
+    pub blobs: Arc<dyn BlobStore>,
     pub signing_key: HybridSigningKey,
     pub webhook_secret: String,
     pub http_client: reqwest::Client,
@@ -25,6 +29,7 @@ pub struct AppState {
     pub resend_api_key: Option<String>,
     pub email_from: String,
     pub public_url: String,
+    pub oidc: Option<Arc<OidcAuth>>,
 }
 
 impl AppState {
@@ -33,6 +38,54 @@ impl AppState {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
             .build()
+    }
+
+    /// Persist envelope metadata in SQLite and write the original PDF to the configured [`BlobStore`].
+    pub async fn create_envelope_with_pdf(
+        &self,
+        envelope: &Envelope,
+        pdf: &[u8],
+    ) -> Result<(), String> {
+        self.store
+            .create_envelope(envelope, &[])
+            .map_err(|e| e.to_string())?;
+        let key = pdf_blob_key(envelope.id, false);
+        self.blobs
+            .put_pdf(&key, pdf)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Persist sealed PDF bytes in the configured [`BlobStore`] and mark the envelope completed in SQLite.
+    pub async fn save_sealed_pdf(
+        &self,
+        envelope_id: Uuid,
+        sealed_pdf: &[u8],
+        sealed_sha256: &str,
+    ) -> Result<(), String> {
+        self.store
+            .save_sealed_pdf(envelope_id, &[], sealed_sha256)
+            .map_err(|e| e.to_string())?;
+        let key = pdf_blob_key(envelope_id, true);
+        self.blobs
+            .put_pdf(&key, sealed_pdf)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Load an envelope's original or sealed PDF from the configured [`BlobStore`].
+    pub async fn load_pdf(&self, envelope_id: Uuid, sealed: bool) -> Result<Vec<u8>, String> {
+        let key = pdf_blob_key(envelope_id, sealed);
+        self.blobs
+            .get_pdf(&key)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Return the authenticated OIDC user session if OIDC is enabled and a valid cookie is present.
+    pub fn current_user(&self, headers: &HeaderMap) -> Option<SessionClaims> {
+        let oidc = self.oidc.as_ref()?;
+        extract_session_from_headers(headers, &oidc.config.session_secret)
     }
 
     /// Sign, record, and asynchronously deliver a webhook event to every active subscriber.
@@ -297,7 +350,8 @@ mod tests {
             let _ = axum::serve(listener, receiver_app).await;
         });
 
-        let store = SqliteStore::open_in_memory().unwrap();
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let blobs = Arc::new(usignadoc_store::InlineSqliteBlobStore::new(Arc::clone(&store)));
         let secret = "whsec_live_delivery_test".to_string();
         let sub = WebhookSubscription {
             id: Uuid::new_v4(),
@@ -311,6 +365,7 @@ mod tests {
 
         let state = Arc::new(AppState {
             store,
+            blobs,
             signing_key: usignadoc_pdf::generate_signing_key(),
             webhook_secret: "whsec_default".to_string(),
             http_client: AppState::build_http_client().unwrap(),
@@ -319,6 +374,7 @@ mod tests {
             resend_api_key: None,
             email_from: "Usignadoc <noreply@usignadoc.local>".to_string(),
             public_url: "http://127.0.0.1:3000".to_string(),
+            oidc: None,
         });
 
         let envelope_id = Uuid::new_v4();
@@ -389,7 +445,8 @@ mod tests {
             let _ = axum::serve(listener, siem_app).await;
         });
 
-        let store = SqliteStore::open_in_memory().unwrap();
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let blobs = Arc::new(usignadoc_store::InlineSqliteBlobStore::new(Arc::clone(&store)));
         let pdf = b"%PDF-1.5 siem test";
         let env = Envelope {
             id: Uuid::new_v4(),
@@ -405,6 +462,7 @@ mod tests {
 
         let state = AppState {
             store,
+            blobs,
             signing_key: usignadoc_pdf::generate_signing_key(),
             webhook_secret: "whsec_default".to_string(),
             http_client: AppState::build_http_client().unwrap(),
@@ -413,6 +471,7 @@ mod tests {
             resend_api_key: None,
             email_from: "Usignadoc <noreply@usignadoc.local>".to_string(),
             public_url: "http://127.0.0.1:3000".to_string(),
+            oidc: None,
         };
 
         let recorded = state

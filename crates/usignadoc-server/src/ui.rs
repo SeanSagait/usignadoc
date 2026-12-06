@@ -22,7 +22,17 @@ use crate::design::{
 };
 use crate::state::SharedState;
 
-pub async fn dashboard(State(state): State<SharedState>) -> Response {
+fn topbar_with_auth(state: &SharedState, headers: &HeaderMap, actions: String) -> String {
+    let Some(user) = state.current_user(headers) else {
+        return actions;
+    };
+    format!(
+        r#"{actions}<span class="badge" style="margin-left:4px">{email}</span><a href="/auth/logout" class="btn btn-secondary btn-sm">Logout</a>"#,
+        email = esc(&user.email),
+    )
+}
+
+pub async fn dashboard(State(state): State<SharedState>, headers: HeaderMap) -> Response {
     let envelopes = match state.store.list_envelopes() {
         Ok(list) => list,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -99,11 +109,15 @@ pub async fn dashboard(State(state): State<SharedState>) -> Response {
         )
     };
 
-    let topbar_actions = format!(
-        r##"<form action="/envelopes/demo" method="post" style="margin:0">
+    let topbar_actions = topbar_with_auth(
+        &state,
+        &headers,
+        format!(
+            r##"<form action="/envelopes/demo" method="post" style="margin:0">
   <button type="submit" class="btn btn-secondary">{ICON_SPARKLES} Sample NDA</button>
 </form>
 <a href="#upload" class="btn btn-primary">{ICON_UPLOAD} New Envelope</a>"##
+        ),
     );
 
     let content = format!(
@@ -280,10 +294,12 @@ pub async fn create_demo_envelope(State(state): State<SharedState>) -> Response 
         value: None,
     };
 
+    if let Err(e) = state.create_envelope_with_pdf(&env, &pdf).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
     if let Err(e) = state
         .store
-        .create_envelope(&env, &pdf)
-        .and_then(|()| state.store.add_signer(&signer))
+        .add_signer(&signer)
         .and_then(|()| state.store.add_field(&field))
         .and_then(|()| {
             state.record_audit(env_id, &env.owner_email, AuditAction::EnvelopeCreated, "{}")
@@ -395,10 +411,12 @@ pub async fn create_from_template(
         value: None,
     };
 
+    if let Err(e) = state.create_envelope_with_pdf(&env, &pdf).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
+    }
     if let Err(e) = state
         .store
-        .create_envelope(&env, &pdf)
-        .and_then(|()| state.store.add_signer(&signer))
+        .add_signer(&signer)
         .and_then(|()| state.store.add_field(&field))
         .and_then(|()| {
             state.record_audit(
@@ -468,8 +486,8 @@ pub async fn upload_envelope(State(state): State<SharedState>, mut multipart: Mu
         updated_at: now,
     };
 
-    if let Err(e) = state.store.create_envelope(&env, &pdf_bytes) {
-        return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
+    if let Err(e) = state.create_envelope_with_pdf(&env, &pdf_bytes).await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response();
     }
     let _ = state.record_audit(env_id, &owner_email, AuditAction::EnvelopeCreated, "{}");
 
@@ -557,7 +575,7 @@ pub async fn bulk_send_form(
             ip_address: None,
             user_agent: None,
         };
-        let _ = state.store.create_envelope(&env, &pdf);
+        let _ = state.create_envelope_with_pdf(&env, &pdf).await;
         let _ = state.store.add_signer(&signer);
         let _ = state.store.add_field(&SignatureField {
             id: Uuid::new_v4(),
@@ -582,7 +600,11 @@ pub async fn bulk_send_form(
     Redirect::to("/").into_response()
 }
 
-pub async fn envelope_detail(State(state): State<SharedState>, Path(id): Path<Uuid>) -> Response {
+pub async fn envelope_detail(
+    State(state): State<SharedState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Response {
     let env = match state.store.get_envelope(id) {
         Ok(e) => e,
         Err(_) => return (StatusCode::NOT_FOUND, "Envelope not found").into_response(),
@@ -640,16 +662,20 @@ pub async fn envelope_detail(State(state): State<SharedState>, Path(id): Path<Uu
         ));
     }
 
-    let topbar_actions = if env.sealed_pdf_sha256.is_some() {
-        format!(
-            r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/verify-seal" target="_blank">{ICON_SHIELD_CHECK} Verify Seal JSON</a>
+    let topbar_actions = topbar_with_auth(
+        &state,
+        &headers,
+        if env.sealed_pdf_sha256.is_some() {
+            format!(
+                r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/verify-seal" target="_blank">{ICON_SHIELD_CHECK} Verify Seal JSON</a>
 <a class="btn btn-primary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download Sealed PDF</a>"#
-        )
-    } else {
-        format!(
-            r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
-        )
-    };
+            )
+        } else {
+            format!(
+                r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
+            )
+        },
+    );
 
     let chain_badge = if chain_ok {
         "<span class=\"badge badge-completed\">Hash Chain Valid</span>"
@@ -907,7 +933,7 @@ pub async fn submit_signature(
         && all_signers.iter().all(|s| s.status == SignerStatus::Signed);
 
     if all_signed {
-        if let Ok(orig_pdf) = state.store.get_envelope_pdf(env.id, false) {
+        if let Ok(orig_pdf) = state.load_pdf(env.id, false).await {
             let updated_fields = state.store.list_fields(env.id).unwrap_or_default();
             let audit = state.store.list_audit_entries(env.id).unwrap_or_default();
             if let Ok((sealed_pdf, seal_meta)) = seal_pdf(
@@ -919,7 +945,7 @@ pub async fn submit_signature(
                 &state.signing_key,
             ) {
                 let sealed_hash = sha256_hex(&sealed_pdf);
-                let _ = state.store.save_sealed_pdf(env.id, &sealed_pdf, &sealed_hash);
+                let _ = state.save_sealed_pdf(env.id, &sealed_pdf, &sealed_hash).await;
                 let _ = state.record_audit(
                     env.id,
                     "system",
@@ -1034,7 +1060,7 @@ pub async fn add_signer_form(
     Redirect::to(&format!("/envelopes/{id}")).into_response()
 }
 
-pub async fn webhooks_page(State(state): State<SharedState>) -> Response {
+pub async fn webhooks_page(State(state): State<SharedState>, headers: HeaderMap) -> Response {
     let webhooks = state.store.list_webhooks().unwrap_or_default();
     let deliveries = state.store.list_webhook_deliveries(50).unwrap_or_default();
 
@@ -1164,8 +1190,12 @@ pub async fn webhooks_page(State(state): State<SharedState>) -> Response {
 </section>"#
     );
 
-    let topbar_actions = format!(
-        r#"<a class="btn btn-secondary" href="/api/v1/webhooks" target="_blank">{ICON_SHIELD_CHECK} Webhooks JSON API</a>"#
+    let topbar_actions = topbar_with_auth(
+        &state,
+        &headers,
+        format!(
+            r#"<a class="btn btn-secondary" href="/api/v1/webhooks" target="_blank">{ICON_SHIELD_CHECK} Webhooks JSON API</a>"#
+        ),
     );
 
     app_shell("Webhooks", "webhooks", &topbar_actions, &content).into_response()
