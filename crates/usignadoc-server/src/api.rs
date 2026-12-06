@@ -189,7 +189,7 @@ pub async fn add_signer(
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
-    let _ = state.store.append_audit(
+    let _ = state.record_audit(
         id,
         &env.owner_email,
         AuditAction::EnvelopeSent,
@@ -200,6 +200,7 @@ pub async fn add_signer(
         })
         .to_string(),
     );
+    state.send_signing_email(&signer, &env.title);
     state.dispatch_webhook(
         WebhookEvent::EnvelopeSent,
         id,
@@ -284,7 +285,7 @@ pub async fn sign_envelope(
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
-    let _ = state.store.append_audit(
+    let _ = state.record_audit(
         env.id,
         &signer.email,
         AuditAction::SignerSigned,
@@ -321,7 +322,7 @@ pub async fn sign_envelope(
             ) {
                 let sealed_hash = sha256_hex(&sealed_pdf);
                 let _ = state.store.save_sealed_pdf(env.id, &sealed_pdf, &sealed_hash);
-                let _ = state.store.append_audit(
+                let _ = state.record_audit(
                     env.id,
                     "system",
                     AuditAction::EnvelopeSealed,

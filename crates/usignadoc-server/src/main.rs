@@ -67,13 +67,37 @@ async fn main() -> anyhow::Result<()> {
         .parse()?;
     let webhook_secret = std::env::var("USIGNADOC_WEBHOOK_SECRET")
         .unwrap_or_else(|_| "whsec_dev_change_me".to_string());
+    let siem_url = std::env::var("USIGNADOC_SIEM_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let siem_token = std::env::var("USIGNADOC_SIEM_TOKEN")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let resend_api_key = std::env::var("USIGNADOC_RESEND_API_KEY")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let email_from = std::env::var("USIGNADOC_EMAIL_FROM")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Usignadoc <noreply@usignadoc.local>".to_string());
+    let public_url = std::env::var("USIGNADOC_PUBLIC_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string());
 
     let store = SqliteStore::open(&db_path)?;
     let signing_key = load_or_generate_signing_key(&key_file)?;
+    let http_client = AppState::build_http_client()?;
     let state = Arc::new(AppState {
         store,
         signing_key,
         webhook_secret,
+        http_client,
+        siem_url,
+        siem_token,
+        resend_api_key,
+        email_from,
+        public_url,
     });
 
     let app = build_router(state);

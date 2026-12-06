@@ -625,6 +625,15 @@ impl SqliteStore {
         Ok(())
     }
 
+    pub fn update_webhook_delivery_status(&self, delivery_id: Uuid, status: &str) -> Result<()> {
+        let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
+        conn.execute(
+            "UPDATE webhook_deliveries SET status = ?1 WHERE id = ?2",
+            params![status, delivery_id.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn list_webhook_deliveries(&self, limit: usize) -> Result<Vec<WebhookDelivery>> {
         let conn = self.conn.lock().map_err(|_| StoreError::LockPoisoned)?;
         let mut stmt = conn.prepare(

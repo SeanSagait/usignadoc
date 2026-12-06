@@ -286,19 +286,16 @@ pub async fn create_demo_envelope(State(state): State<SharedState>) -> Response 
         .and_then(|()| state.store.add_signer(&signer))
         .and_then(|()| state.store.add_field(&field))
         .and_then(|()| {
-            state
-                .store
-                .append_audit(env_id, &env.owner_email, AuditAction::EnvelopeCreated, "{}")
+            state.record_audit(env_id, &env.owner_email, AuditAction::EnvelopeCreated, "{}")
         })
         .and_then(|_| {
-            state
-                .store
-                .append_audit(env_id, &env.owner_email, AuditAction::EnvelopeSent, "{}")
+            state.record_audit(env_id, &env.owner_email, AuditAction::EnvelopeSent, "{}")
         })
     {
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
+    state.send_signing_email(&signer, &env.title);
     state.dispatch_webhook(
         WebhookEvent::EnvelopeSent,
         env_id,
@@ -404,7 +401,7 @@ pub async fn create_from_template(
         .and_then(|()| state.store.add_signer(&signer))
         .and_then(|()| state.store.add_field(&field))
         .and_then(|()| {
-            state.store.append_audit(
+            state.record_audit(
                 env_id,
                 &env.owner_email,
                 AuditAction::EnvelopeCreated,
@@ -412,14 +409,13 @@ pub async fn create_from_template(
             )
         })
         .and_then(|_| {
-            state
-                .store
-                .append_audit(env_id, &env.owner_email, AuditAction::EnvelopeSent, "{}")
+            state.record_audit(env_id, &env.owner_email, AuditAction::EnvelopeSent, "{}")
         })
     {
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
+    state.send_signing_email(&signer, &env.title);
     state.dispatch_webhook(
         WebhookEvent::EnvelopeSent,
         env_id,
@@ -475,9 +471,7 @@ pub async fn upload_envelope(State(state): State<SharedState>, mut multipart: Mu
     if let Err(e) = state.store.create_envelope(&env, &pdf_bytes) {
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
-    let _ = state
-        .store
-        .append_audit(env_id, &owner_email, AuditAction::EnvelopeCreated, "{}");
+    let _ = state.record_audit(env_id, &owner_email, AuditAction::EnvelopeCreated, "{}");
 
     if !signer_name.is_empty() && !signer_email.is_empty() {
         let signer_id = Uuid::new_v4();
@@ -506,10 +500,9 @@ pub async fn upload_envelope(State(state): State<SharedState>, mut multipart: Mu
             kind: FieldKind::Signature,
             value: None,
         });
+        state.send_signing_email(&signer, &env.title);
     }
-    let _ = state
-        .store
-        .append_audit(env_id, &owner_email, AuditAction::EnvelopeSent, "{}");
+    let _ = state.record_audit(env_id, &owner_email, AuditAction::EnvelopeSent, "{}");
     state.dispatch_webhook(
         WebhookEvent::EnvelopeSent,
         env_id,
@@ -578,12 +571,13 @@ pub async fn bulk_send_form(
             kind: FieldKind::Signature,
             value: None,
         });
-        let _ = state.store.append_audit(
+        let _ = state.record_audit(
             env_id,
             &form.owner_email,
             AuditAction::BulkSendInitiated,
             "{}",
         );
+        state.send_signing_email(&signer, &env.title);
     }
     Redirect::to("/").into_response()
 }
@@ -892,7 +886,7 @@ pub async fn submit_signature(
     let _ = state
         .store
         .mark_signer_signed(signer.id, Some("127.0.0.1"), ua.as_deref());
-    let _ = state.store.append_audit(
+    let _ = state.record_audit(
         env.id,
         &signer.email,
         AuditAction::SignerSigned,
@@ -926,7 +920,7 @@ pub async fn submit_signature(
             ) {
                 let sealed_hash = sha256_hex(&sealed_pdf);
                 let _ = state.store.save_sealed_pdf(env.id, &sealed_pdf, &sealed_hash);
-                let _ = state.store.append_audit(
+                let _ = state.record_audit(
                     env.id,
                     "system",
                     AuditAction::EnvelopeSealed,
@@ -1016,7 +1010,7 @@ pub async fn add_signer_form(
         return (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response();
     }
 
-    let _ = state.store.append_audit(
+    let _ = state.record_audit(
         id,
         &env.owner_email,
         AuditAction::EnvelopeSent,
@@ -1027,6 +1021,7 @@ pub async fn add_signer_form(
         })
         .to_string(),
     );
+    state.send_signing_email(&signer, &env.title);
     state.dispatch_webhook(
         WebhookEvent::EnvelopeSent,
         id,
