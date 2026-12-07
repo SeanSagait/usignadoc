@@ -2,69 +2,63 @@
 <html lang="en">
 
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Usignadoc — Unlimited-Seat Private E-Signatures Without the DocuSign Tax</title>
-<meta name="description" content="Stop paying $540/seat/year and envelope overage fees. Get your own private, white-labeled e-signature portal on your domain in 48 hours with unlimited staff and full data ownership.">
-<style>
-:root {
-  --bg: #fafafa;
-  --surface: #ffffff;
-  --subtle: #f4f4f5;
-  --border: #e4e4e7;
-  --text: #09090b;
-  --muted: #52525b;
-  --primary: #18181b;
-  --accent: #2563eb;
-  --accent-soft: #eff6ff;
-  --green: #15803d;
-  --green-bg: #f0fdf4;
-  --green-border: #bbf7d0;
-  --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-}
-*, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.6; -webkit-font-smoothing: antialiased; }
-a { color: inherit; text-decoration: none; }
-.wrap { max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Usignadoc — Unlimited-Seat Private E-Signatures Without the DocuSign Tax</title>
+  <meta name="description"
+    content="Stop paying $540/seat/year and envelope overage fees. Get your own private, white-labeled e-signature portal on your domain in 48 hours with unlimited staff and full data ownership.">
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --subtle: #f4f4f5;
+      --border: #e4e4e7;
+      --text: #09090b;
+      --muted: #52525b;
+      --primary: #18181b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --green: #15803d;
+      --green-bg: #f0fdf4;
+      --green-border: #bbf7d0;
+      --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    }
 
-/* Nav */
-header { position: sticky; top: 0; z-index: 20; background: rgba(250,250,250,0.9); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
-.nav { height: 64px; display: flex; align-items: center; justify-content: space-between; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; letter-spacing: -0.02em; }
-.brand-badge { width: 28px; height: 28px; border-radius: 8px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 14px; }
-.nav-links { display: flex; align-items: center; gap: 22px; font-size: 14px; font-weight: 500; color: var(--muted); }
-.nav-links a:hover { color: var(--text); }
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
 
-/* Buttons */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 20px; border-radius: 8px; font-size: 14px; font-weight: 600; border: 1px solid transparent; cursor: pointer; transition: all 120ms ease; }
-.btn-primary { background: var(--primary); color: #fff; }
-.btn-primary:hover { background: #27272a; }
-.btn-accent { background: var(--accent); color: #fff; }
-.btn-accent:hover { background: #1d4ed8; }
-.btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
-.btn-secondary:hover { background: var(--subtle); }
-.btn-sm { height: 36px; padding: 0 14px; font-size: 13px; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
 
-/* Hero */
-.hero { padding: 84px 0 60px; text-align: center; }
-.pill { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); margin-bottom: 20px; }
-h1 { font-size: clamp(36px, 5.2vw, 54px); line-height: 1.08; letter-spacing: -0.035em; margin: 0 auto 18px; max-width: 820px; }
-.hero p { font-size: 18px; color: var(--muted); max-width: 650px; margin: 0 auto 30px; }
-.hero-cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.trust-bar { margin-top: 38px; display: flex; justify-content: center; gap: 24px; flex-wrap: wrap; font-size: 13px; color: var(--muted); font-weight: 500; }
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
 
-/* Sections */
-section { padding: 64px 0; }
-.section-title { font-size: 30px; letter-spacing: -0.025em; margin: 0 0 8px; text-align: center; }
-.section-sub { color: var(--muted); text-align: center; max-width: 620px; margin: 0 auto 40px; font-size: 15px; }
+    .wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
 
-/* Cards & Grids */
-.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
-.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 26px; box-shadow: 0 1px 3px rgba(9,9,11,0.04); }
-.card h3 { margin: 0 0 8px; font-size: 17px; letter-spacing: -0.01em; }
-.card p { margin: 0; font-size: 14px; color: var(--muted); }
-.step-num { width: 30px; height: 30px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-weight: 700; display: grid; place-items: center; margin-bottom: 14px; font-size: 14px; }
+    /* Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(250, 250, 250, 0.9);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
 
     .nav {
       height: 64px;
@@ -73,10 +67,236 @@ section { padding: 64px 0; }
       justify-content: space-between;
     }
 
-/* Guarantee Banner */
-.guarantee { background: var(--primary); color: #fff; border-radius: 16px; padding: 36px 32px; text-align: center; }
-.guarantee h2 { margin: 0 0 10px; font-size: 26px; letter-spacing: -0.02em; }
-.guarantee p { margin: 0 auto 22px; max-width: 640px; color: #d4d4d8; font-size: 15px; }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-badge {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--primary);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 14px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 44px;
+      padding: 0 20px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 120ms ease;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+    }
+
+    .btn-primary:hover {
+      background: #27272a;
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .btn-accent:hover {
+      background: #1d4ed8;
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    .btn-secondary:hover {
+      background: var(--subtle);
+    }
+
+    .btn-sm {
+      height: 36px;
+      padding: 0 14px;
+      font-size: 13px;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 84px 0 60px;
+      text-align: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--green-bg);
+      color: var(--green);
+      border: 1px solid var(--green-border);
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      font-size: clamp(36px, 5.2vw, 54px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      margin: 0 auto 18px;
+      max-width: 820px;
+    }
+
+    .hero p {
+      font-size: 18px;
+      color: var(--muted);
+      max-width: 650px;
+      margin: 0 auto 30px;
+    }
+
+    .hero-cta {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .trust-bar {
+      margin-top: 38px;
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    /* Sections */
+    section {
+      padding: 64px 0;
+    }
+
+    .section-title {
+      font-size: 30px;
+      letter-spacing: -0.025em;
+      margin: 0 0 8px;
+      text-align: center;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      text-align: center;
+      max-width: 620px;
+      margin: 0 auto 40px;
+      font-size: 15px;
+    }
+
+    /* Cards & Grids */
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 26px;
+      box-shadow: 0 1px 3px rgba(9, 9, 11, 0.04);
+    }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .step-num {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 700;
+      display: grid;
+      place-items: center;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }
+
+    .nav {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Guarantee Banner */
+    .guarantee {
+      background: var(--primary);
+      color: #fff;
+      border-radius: 16px;
+      padding: 36px 32px;
+      text-align: center;
+    }
+
+    .guarantee h2 {
+      margin: 0 0 10px;
+      font-size: 26px;
+      letter-spacing: -0.02em;
+    }
+
+    .guarantee p {
+      margin: 0 auto 22px;
+      max-width: 640px;
+      color: #d4d4d8;
+      font-size: 15px;
+    }
 
     .brand {
       display: flex;
@@ -401,184 +621,194 @@ section { padding: 64px 0; }
 </head>
 
 <body>
-<header>
-  <div class="wrap nav">
-    <a href="#" class="brand">
-      <span class="brand-badge">U</span>
-      <span>Usignadoc</span>
-    </a>
-    <nav class="nav-links">
-      <a href="#roi">Savings Calculator</a>
-      <a href="#industries">Who It's For</a>
-      <a href="#how">How It Works</a>
-      <a href="#pricing">Pricing</a>
-    </nav>
-    <a href="mailto:sean@usignadoc.com?subject=10-Minute%20DocuSign%20Savings%20Audit" class="btn btn-primary btn-sm">Book 10-Min Audit</a>
-  </div>
-</header>
+  <header>
+    <div class="wrap nav">
+      <a href="#" class="brand">
+        <span class="brand-badge">U</span>
+        <span>Usignadoc</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#roi">Savings Calculator</a>
+        <a href="#industries">Who It's For</a>
+        <a href="#how">How It Works</a>
+        <a href="#pricing">Pricing</a>
+      </nav>
+      <a href="mailto:sean@usignadoc.com?subject=10-Minute%20DocuSign%20Savings%20Audit"
+        class="btn btn-primary btn-sm">Book 10-Min Audit</a>
+    </div>
+  </header>
 
-<main class="wrap">
-  <section class="hero">
-    <div class="pill">For 15–100+ Person Teams Tired of Per-Seat E-Signature Fees</div>
-    <h1>Cut your $8,100/year DocuSign bill to $250/month flat.</h1>
-    <p>Every time you hire a recruiter, project manager, or paralegal, DocuSign taxes you another $540/year. Usignadoc gives your company its own private, white-labeled signing portal with <strong>unlimited staff, unlimited documents, and 100% data ownership</strong>.</p>
-    <div class="hero-cta">
-      <a href="#roi" class="btn btn-accent">See Your Exact 2-Year Savings</a>
-      <a href="mailto:sean@usignadoc.com?subject=Usignadoc%2010-Minute%20Demo" class="btn btn-secondary">Book a 10-Minute Demo</a>
-    </div>
-    <div style="max-width:860px;margin:36px auto 0;background:#09090b;padding:12px;border-radius:18px;border:1px solid #27272a;box-shadow:0 24px 60px rgba(9,9,11,0.18);">
-      <video controls playsinline preload="metadata" style="width:100%;border-radius:14px;display:block">
-        <source src="usignadoc-ad.mp4" type="video/mp4">
-        Your browser does not support the video tag.
-      </video>
-      <p style="margin:12px 0 4px;font-size:13px;font-weight:500;color:#a1a1aa;text-align:center;">Watch: How 15–50 person teams cut DocuSign bills by 60%+ in 48 hours (0:45)</p>
-    </div>
-    <div class="trust-bar">
-      <span>✓ Unlimited senders &amp; envelopes</span>
-      <span>✓ Live on sign.yourcompany.com in 48 hours</span>
-      <span>✓ Court-ready tamper-proof audit certificates</span>
-      <span>✓ Zero third-party data storage</span>
-    </div>
-  </section>
-
-  <section id="roi">
-    <h2 class="section-title">Calculate what per-seat pricing is costing you</h2>
-    <p class="section-sub">Slide to match your team size and see how much cash stays in your business over the next 24 months.</p>
-    <div class="roi-box">
-      <div class="roi-controls">
-        <div class="field">
-          <label>Staff Who Send Documents: <strong id="seats-label" style="color:var(--text)">20</strong></label>
-          <input id="seats" type="range" min="5" max="100" value="20">
-        </div>
-        <div class="field">
-          <label>Current E-Signature Plan</label>
-          <select id="plan">
-            <option value="45">DocuSign Business Pro ($45 / user / mo)</option>
-            <option value="30">DocuSign Standard ($30 / user / mo)</option>
-          </select>
-        </div>
+  <main class="wrap">
+    <section class="hero">
+      <div class="pill">For 15–100+ Person Teams Tired of Per-Seat E-Signature Fees</div>
+      <h1>Cut your $8,100/year DocuSign bill to $250/month flat.</h1>
+      <p>Every time you hire a recruiter, project manager, or paralegal, DocuSign taxes you another $540/year. Usignadoc
+        gives your company its own private, white-labeled signing portal with <strong>unlimited staff, unlimited
+          documents, and 100% data ownership</strong>.</p>
+      <div class="hero-cta">
+        <a href="#roi" class="btn btn-accent">See Your Exact 2-Year Savings</a>
+        <a href="mailto:sean@usignadoc.com?subject=Usignadoc%2010-Minute%20Demo" class="btn btn-secondary">Book a
+          10-Minute Demo</a>
       </div>
-      <div class="grid-4">
-        <div class="stat">
-          <div class="stat-label">Your Current Annual Bill</div>
-          <div class="stat-val" id="ds-year">$10,800</div>
+      <div class="trust-bar">
+        <span>✓ Unlimited senders &amp; envelopes</span>
+        <span>✓ Live on sign.yourcompany.com in 48 hours</span>
+        <span>✓ Court-ready tamper-proof audit certificates</span>
+        <span>✓ Zero third-party data storage</span>
+      </div>
+    </section>
+
+    <section id="roi">
+      <h2 class="section-title">Calculate what per-seat pricing is costing you</h2>
+      <p class="section-sub">Slide to match your team size and see how much cash stays in your business over the next 24
+        months.</p>
+      <div class="roi-box">
+        <div class="roi-controls">
+          <div class="field">
+            <label>Staff Who Send Documents: <strong id="seats-label" style="color:var(--text)">20</strong></label>
+            <input id="seats" type="range" min="12" max="100" value="20">
+          </div>
+          <div class="field">
+            <label>Current E-Signature Plan</label>
+            <select id="plan">
+              <option value="45">DocuSign Business Pro ($45 / user / mo)</option>
+              <option value="30">DocuSign Standard ($30 / user / mo)</option>
+            </select>
+          </div>
         </div>
-        <div class="stat">
-          <div class="stat-label">Usignadoc Year 1 (All-In)</div>
-          <div class="stat-val">$5,000</div>
+        <div class="grid-4">
+          <div class="stat">
+            <div class="stat-label">Your Current Annual Bill</div>
+            <div class="stat-val" id="ds-year">$10,800</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Usignadoc Year 1 (All-In)</div>
+            <div class="stat-val">$5,000</div>
+          </div>
+          <div class="stat">
+            <div class="stat-label">Usignadoc Year 2+</div>
+            <div class="stat-val">$3,000/yr</div>
+          </div>
+          <div class="stat highlight">
+            <div class="stat-label">Cash Saved Over 2 Years</div>
+            <div class="stat-val" id="savings">$13,600</div>
+          </div>
+        </div>
+    </section>
+
+    <section id="industries">
+      <h2 class="section-title">Built for high-volume teams that own their client relationships</h2>
+      <p class="section-sub">When most of your staff sends contracts, per-seat pricing punishes you for growing.
+        Flat-rate private hosting fixes that permanently.</p>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Staffing &amp; Recruiting Agencies</h3>
+          <p>Give every recruiter unlimited offer letters, W-9s, NDAs, and onboarding packets — plus 1-click CSV bulk
+            send — without paying per-seat taxes or $3–$8 envelope overages.</p>
         </div>
         <div class="card">
-          <h3>Enterprise Self-Hosting Ready</h3>
-          <p>Ships as a single binary with embedded SQLite or pluggable <code>BlobStore</code>, optional OIDC SSO
-            (PKCE), HMAC-SHA256 webhooks, CSV bulk send, and 1-click legal/construction templates.</p>
+          <h3>Construction General Contractors</h3>
+          <p>Collect subcontractor agreements and conditional/unconditional lien waivers from every job site. Unlimited
+            project managers, zero per-envelope surprises.</p>
         </div>
-        <div class="stat highlight">
-          <div class="stat-label">Cash Saved Over 2 Years</div>
-          <div class="stat-val" id="savings">$13,600</div>
+        <div class="card">
+          <h3>Law Firms &amp; Advisory Practices</h3>
+          <p>Keep privileged engagement letters, retainers, and settlements off multi-tenant third-party clouds. Every
+            signed PDF includes a tamper-evident audit certificate stored in your own vault.</p>
         </div>
       </div>
     </section>
 
-  <section id="industries">
-    <h2 class="section-title">Built for high-volume teams that own their client relationships</h2>
-    <p class="section-sub">When most of your staff sends contracts, per-seat pricing punishes you for growing. Flat-rate private hosting fixes that permanently.</p>
-    <div class="grid-3">
-      <div class="card">
-        <h3>Staffing &amp; Recruiting Agencies</h3>
-        <p>Give every recruiter unlimited offer letters, W-9s, NDAs, and onboarding packets — plus 1-click CSV bulk send — without paying per-seat taxes or $3–$8 envelope overages.</p>
+    <section id="how">
+      <h2 class="section-title">Live on your domain in 48 hours — zero IT headache</h2>
+      <p class="section-sub">You don't need an in-house engineering team. We handle setup, domain SSL, email delivery,
+        and ongoing backups.</p>
+      <div class="grid-3">
+        <div class="card">
+          <div class="step-num">1</div>
+          <h3>10-Minute Bill Audit</h3>
+          <p>We review your current DocuSign/PandaDoc seat count, envelope volume, and core templates to confirm your
+            exact Year 1 savings.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">2</div>
+          <h3>48-Hour Private Deployment</h3>
+          <p>We launch your dedicated portal at <strong>sign.yourcompany.com</strong>, configure your email domain, and
+            load your top templates.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">3</div>
+          <h3>Cancel DocuSign &amp; Keep the Cash</h3>
+          <p>Invite your entire team at $0 per seat. We handle automated encrypted backups, security updates, and
+            priority support.</p>
+        </div>
       </div>
-      <div class="card">
-        <h3>Construction General Contractors</h3>
-        <p>Collect subcontractor agreements and conditional/unconditional lien waivers from every job site. Unlimited project managers, zero per-envelope surprises.</p>
-      </div>
-      <div class="card">
-        <h3>Law Firms &amp; Advisory Practices</h3>
-        <p>Keep privileged engagement letters, retainers, and settlements off multi-tenant third-party clouds. Every signed PDF includes a tamper-evident audit certificate stored in your own vault.</p>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section id="how">
-    <h2 class="section-title">Live on your domain in 48 hours — zero IT headache</h2>
-    <p class="section-sub">You don't need an in-house engineering team. We handle setup, domain SSL, email delivery, and ongoing backups.</p>
-    <div class="grid-3">
-      <div class="card">
-        <div class="step-num">1</div>
-        <h3>10-Minute Bill Audit</h3>
-        <p>We review your current DocuSign/PandaDoc seat count, envelope volume, and core templates to confirm your exact Year 1 savings.</p>
+    <section>
+      <div class="guarantee">
+        <h2>The 40% Year-1 Savings Guarantee</h2>
+        <p>If our Managed Private Cloud deployment doesn't cut your annual e-signature bill by at least 40% in Year 1 —
+          or if we don't get you live on your domain within 48 hours of kickoff — we waive the $2,000 setup fee.</p>
+        <a href="mailto:sean@usignadoc.com?subject=Claim%2040%25%20Savings%20Audit" class="btn btn-accent">Book Your
+          Free 10-Minute Audit</a>
       </div>
-      <div class="card">
-        <div class="step-num">2</div>
-        <h3>48-Hour Private Deployment</h3>
-        <p>We launch your dedicated portal at <strong>sign.yourcompany.com</strong>, configure your email domain, and load your top templates.</p>
-      </div>
-      <div class="card">
-        <div class="step-num">3</div>
-        <h3>Cancel DocuSign &amp; Keep the Cash</h3>
-        <p>Invite your entire team at $0 per seat. We handle automated encrypted backups, security updates, and priority support.</p>
-      </div>
-    </div>
-  </section>
+    </section>
 
-  <section>
-    <div class="guarantee">
-      <h2>The 40% Year-1 Savings Guarantee</h2>
-      <p>If our Managed Private Cloud deployment doesn't cut your annual e-signature bill by at least 40% in Year 1 — or if we don't get you live on your domain within 48 hours of kickoff — we waive the $2,000 setup fee.</p>
-      <a href="mailto:sean@usignadoc.com?subject=Claim%2040%25%20Savings%20Audit" class="btn btn-accent">Book Your Free 10-Minute Audit</a>
-    </div>
-  </section>
+    <section id="pricing">
+      <h2 class="section-title">Simple, flat-rate commercial pricing</h2>
+      <p class="section-sub">No per-seat fees. No envelope caps. No surprise renewal hikes.</p>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Self-Hosted License</h3>
+          <div class="price">$99 <span>/ mo</span></div>
+          <p>For teams with in-house IT who want to run Usignadoc on their own servers.</p>
+          <ul class="list">
+            <li>Unlimited staff &amp; unlimited documents</li>
+            <li>Court-ready tamper-proof audit certificates</li>
+            <li>SSO login, webhooks &amp; REST API</li>
+            <li>Commercial updates &amp; email support</li>
+          </ul>
+          <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Self-Hosted%20License" class="btn btn-secondary"
+            style="width:100%">Get Commercial License</a>
+        </div>
 
-  <section id="pricing">
-    <h2 class="section-title">Simple, flat-rate commercial pricing</h2>
-    <p class="section-sub">No per-seat fees. No envelope caps. No surprise renewal hikes.</p>
-    <div class="grid-3">
-      <div class="card">
-        <h3>Self-Hosted License</h3>
-        <div class="price">$99 <span>/ mo</span></div>
-        <p>For teams with in-house IT who want to run Usignadoc on their own servers.</p>
-        <ul class="list">
-          <li>Unlimited staff &amp; unlimited documents</li>
-          <li>Court-ready tamper-proof audit certificates</li>
-          <li>SSO login, webhooks &amp; REST API</li>
-          <li>Commercial updates &amp; email support</li>
-        </ul>
-        <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Self-Hosted%20License" class="btn btn-secondary" style="width:100%">Get Commercial License</a>
-      </div>
+        <div class="card" style="border-color:var(--accent);box-shadow:0 6px 24px rgba(37,99,235,0.1)">
+          <h3>Managed Private Cloud</h3>
+          <div class="price">$250 <span>/ mo + $2k setup</span></div>
+          <p>Done-for-you private deployment in your own cloud account with SLA.</p>
+          <ul class="list">
+            <li>Live on sign.yourcompany.com in 48h</li>
+            <li>Automated daily encrypted backups</li>
+            <li>Zero-downtime updates &amp; priority support</li>
+            <li>You own 100% of your PDFs &amp; database</li>
+          </ul>
+          <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Managed%20Deployment" class="btn btn-accent"
+            style="width:100%">Book 48-Hour Setup</a>
+        </div>
 
-      <div class="card" style="border-color:var(--accent);box-shadow:0 6px 24px rgba(37,99,235,0.1)">
-        <h3>Managed Private Cloud</h3>
-        <div class="price">$250 <span>/ mo + $2k setup</span></div>
-        <p>Done-for-you private deployment in your own cloud account with SLA.</p>
-        <ul class="list">
-          <li>Live on sign.yourcompany.com in 48h</li>
-          <li>Automated daily encrypted backups</li>
-          <li>Zero-downtime updates &amp; priority support</li>
-          <li>You own 100% of your PDFs &amp; database</li>
-        </ul>
-        <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Managed%20Deployment" class="btn btn-accent" style="width:100%">Book 48-Hour Setup</a>
-      </div>
+  <div class="card">
+    <h3>Vertical &amp; Enterprise</h3>
+    <div class="price">$1,200+ <span>/ mo</span></div>
+    <p>Custom CRM integrations, state-specific templates, and compliance support.</p>
+    <ul class="list">
+      <li>HubSpot, Clio, Salesforce &amp; Procore sync</li>
+      <li>Custom template &amp; lien waiver packs</li>
+      <li>Compliance log streaming &amp; custom SSO</li>
+      <li>Dedicated account &amp; engineering support</li>
+    </ul>
+    <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Enterprise%20Inquiry" class="btn btn-primary"
+      style="width:100%">Contact Sales</a>
+  </div>
+  </div>
+  </footer>
 
-      <div class="card">
-        <h3>Vertical &amp; Enterprise</h3>
-        <div class="price">$1,200+ <span>/ mo</span></div>
-        <p>Custom CRM integrations, state-specific templates, and compliance support.</p>
-        <ul class="list">
-          <li>HubSpot, Clio, Salesforce &amp; Procore sync</li>
-          <li>Custom template &amp; lien waiver packs</li>
-          <li>Compliance log streaming &amp; custom SSO</li>
-          <li>Dedicated account &amp; engineering support</li>
-        </ul>
-        <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Enterprise%20Inquiry" class="btn btn-primary" style="width:100%">Contact Sales</a>
-      </div>
+  <footer>
+    <div class="wrap">
+      &copy; 2026 Usignadoc &bull; Private, Flat-Rate E-Signatures for Growing Teams
     </div>
   </section>
 </main>
-
-<footer>
-  <div class="wrap">
-    &copy; 2026 Usignadoc &bull; Private, Flat-Rate E-Signatures for Growing Teams
-  </div>
-</footer>
 
 <script>
 const seatsEl = document.getElementById('seats');
