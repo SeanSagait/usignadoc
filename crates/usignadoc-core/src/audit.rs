@@ -2,13 +2,13 @@
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha384};
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
 
-/// Genesis prev_hash for the first entry in an envelope's audit chain.
-pub const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+/// Genesis prev_hash (96 hex chars = 384-bit SHA-384 zero digest) for the first entry in an envelope's audit chain.
+pub const GENESIS_HASH: &str = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -124,7 +124,7 @@ pub fn compute_entry_hash(
     metadata_json: &str,
     prev_hash: &str,
 ) -> String {
-    let mut hasher = Sha256::new();
+    let mut hasher = Sha384::new();
     hasher.update(prev_hash.as_bytes());
     hasher.update(b"|");
     hasher.update(id.to_string().as_bytes());

@@ -5,7 +5,7 @@ A clean-room, **100% safe Rust** (`#![forbid(unsafe_code)]`) e-signature platfor
 ## Features
 - **100% Safe Rust**: `#![forbid(unsafe_code)]` enforced workspace-wide; zero `.js`, `.ts`, `.html`, `.css`, or `.sql` files.
 - **Two-Field Hybrid Post-Quantum PDF Seals (`usignadoc-pdf`)**: Appends a Completion & Audit Certificate page and embeds a `Hybrid-TwoField-Ed25519-ML-DSA-65-SHA384-v1` digital seal (Ed25519 + NIST FIPS 204 ML-DSA-65 + SHA-384), verifiable via `/api/v1/envelopes/{id}/verify-seal`.
-- **Tamper-Evident Hash-Chained Audit Log (`usignadoc-core`)**: Every envelope action is SHA-256 chained from genesis, verifiable on demand, and optionally drained in real time to an external SIEM.
+- **Tamper-Evident Hash-Chained Audit Log (`usignadoc-core`)**: Every envelope action is SHA-384 chained from genesis (matching NIST Category 3 / ML-DSA-65), verifiable on demand, and optionally drained in real time to an external SIEM.
 - **Envelope Lifecycle Controls**: Multi-signer workflows, CSV bulk send, envelope voiding, and signer decline with automatic audit trail and webhook events.
 - **Enterprise Security**: Optional OIDC SSO (PKCE S256 + HMAC-signed session cookies) for the web UI, `Authorization: Bearer` API key authentication for `/api/v1/*`, and HMAC-SHA256 signed webhooks.
 - **Single-Binary Self-Hosting (`usignadoc-store` + `usignadoc-server`)**: Embedded SQLite persistence with optional off-DB filesystem blob storage, transactional email via Resend, and graceful Ctrl+C shutdown.
