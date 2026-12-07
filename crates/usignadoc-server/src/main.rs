@@ -9,7 +9,10 @@ mod ui;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::middleware;
+use axum::extract::Request;
+use axum::http::HeaderValue;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use axum::routing::{get, post};
 use axum::Router;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -21,6 +24,30 @@ use usignadoc_store::{BlobStore, InlineSqliteBlobStore, LocalFsBlobStore, Sqlite
 use crate::auth::{OidcAuth, OidcConfig};
 use crate::state::AppState;
 
+async fn security_headers(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        axum::http::header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        axum::http::header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        axum::http::header::X_FRAME_OPTIONS,
+        HeaderValue::from_static("SAMEORIGIN"),
+    );
+    headers.insert(
+        axum::http::header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+        ),
+    );
+    resp
+}
+
 pub fn build_router(state: Arc<AppState>) -> Router {
     let protected_ui = Router::new()
         .route("/", get(ui::dashboard))
@@ -29,6 +56,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/envelopes/upload", post(ui::upload_envelope))
         .route("/envelopes/bulk", post(ui::bulk_send_form))
         .route("/envelopes/{id}", get(ui::envelope_detail))
+        .route("/envelopes/{id}/pdf", get(ui::envelope_pdf))
         .route("/envelopes/{id}/signers", post(ui::add_signer_form))
         .route("/envelopes/{id}/void", post(ui::void_envelope))
         .route(
@@ -69,11 +97,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/sign/{token}",
             get(ui::signing_portal).post(ui::submit_signature),
         )
+        .route("/sign/{token}/pdf", get(ui::signer_pdf))
         .route("/sign/{token}/decline", post(ui::decline_signature))
         // Public ROI calculator & private deployment landing page
         .route("/roi", get(ui::roi_calculator))
         // Public health check endpoint
         .route("/api/v1/health", get(api::health))
+        .layer(middleware::from_fn(security_headers))
         .layer(RequestBodyLimitLayer::new(25 * 1024 * 1024))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -141,6 +171,11 @@ async fn main() -> anyhow::Result<()> {
     });
     let signing_key = load_or_generate_signing_key(&key_file)?;
     let http_client = AppState::build_http_client()?;
+    let webhook_client = AppState::build_webhook_client()?;
+    let allow_insecure_webhooks = std::env::var("USIGNADOC_ALLOW_INSECURE_WEBHOOKS")
+        .ok()
+        .as_deref()
+        == Some("1");
     let state = Arc::new(AppState {
         store,
         blobs,
@@ -149,6 +184,8 @@ async fn main() -> anyhow::Result<()> {
         webhook_secret,
         api_key,
         http_client,
+        webhook_client,
+        allow_insecure_webhooks,
         siem_url,
         siem_token,
         resend_api_key,
@@ -198,6 +235,8 @@ mod tests {
             webhook_secret: "whsec_test".to_string(),
             api_key: api_key.map(str::to_string),
             http_client: AppState::build_http_client().unwrap(),
+            webhook_client: AppState::build_webhook_client().unwrap(),
+            allow_insecure_webhooks: false,
             siem_url: None,
             siem_token: None,
             resend_api_key: None,
@@ -480,6 +519,170 @@ mod tests {
         assert!(body.contains("$13,500"), "expected $13,500 annual DocuSign cost");
         assert!(body.contains("$5,000"), "expected $5,000 Year 1 cost");
         assert!(body.contains("$3,000"), "expected $3,000 Year 2+ cost");
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn webhook_ssrf_rejection_and_secret_redaction() {
+        let state = test_state(None);
+        let (addr, handle) = spawn_app(state).await;
+        let client = reqwest::Client::new();
+
+        // IMDS link-local target must be rejected with 400 Bad Request
+        let imds = client
+            .post(format!("http://{addr}/api/v1/webhooks"))
+            .json(&serde_json::json!({
+                "url": "http://169.254.169.254/latest/meta-data",
+                "description": "IMDS probe"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(imds.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // Loopback target must be rejected with 400 Bad Request
+        let loopback = client
+            .post(format!("http://{addr}/api/v1/webhooks"))
+            .json(&serde_json::json!({
+                "url": "http://127.0.0.1:8080/hook",
+                "description": "Loopback probe"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(loopback.status(), reqwest::StatusCode::BAD_REQUEST);
+
+        // Valid HTTPS webhook is accepted and secret is redacted in both POST and GET
+        let secret_val = "whsec_super_secret_do_not_leak";
+        let created = client
+            .post(format!("http://{addr}/api/v1/webhooks"))
+            .json(&serde_json::json!({
+                "url": "https://hooks.example.com/usignadoc",
+                "description": "Prod CRM",
+                "secret": secret_val
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+        let created_body = created.text().await.unwrap();
+        assert!(
+            !created_body.contains(secret_val),
+            "POST /api/v1/webhooks leaked webhook secret"
+        );
+        assert!(
+            !created_body.contains("\"secret\""),
+            "POST /api/v1/webhooks serialized secret field"
+        );
+
+        let listed = client
+            .get(format!("http://{addr}/api/v1/webhooks"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(listed.status(), reqwest::StatusCode::OK);
+        let listed_body = listed.text().await.unwrap();
+        assert!(
+            !listed_body.contains(secret_val),
+            "GET /api/v1/webhooks leaked webhook secret"
+        );
+        assert!(
+            !listed_body.contains("\"secret\""),
+            "GET /api/v1/webhooks serialized secret field"
+        );
+
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn token_scoped_signer_pdf_works_with_api_key_and_sets_security_headers() {
+        let state = test_state(Some("sk_live_super_secret"));
+        let pdf = b"%PDF-1.5 signer pdf test";
+        let env_id = Uuid::new_v4();
+        let env = Envelope {
+            id: env_id,
+            title: "Signer PDF Test".to_string(),
+            owner_email: "owner@acme.com".to_string(),
+            status: EnvelopeStatus::Sent,
+            original_pdf_sha256: sha256_hex(pdf),
+            sealed_pdf_sha256: None,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        state.create_envelope_with_pdf(&env, pdf).await.unwrap();
+
+        let token = generate_signing_token();
+        let signer = Signer {
+            id: Uuid::new_v4(),
+            envelope_id: env_id,
+            name: "Casey Kim".to_string(),
+            email: "casey@partner.com".to_string(),
+            role: "Signer".to_string(),
+            signing_token: token.clone(),
+            status: SignerStatus::Pending,
+            signed_at: None,
+            ip_address: None,
+            user_agent: None,
+        };
+        state.store.add_signer(&signer).unwrap();
+
+        let (addr, handle) = spawn_app(state).await;
+        let client = reqwest::Client::new();
+
+        // /api/v1/envelopes/{id}/pdf requires API key -> 401
+        let api_pdf = client
+            .get(format!("http://{addr}/api/v1/envelopes/{env_id}/pdf"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(api_pdf.status(), reqwest::StatusCode::UNAUTHORIZED);
+
+        // /sign/{token}/pdf works without API key and returns the PDF + security headers
+        let signer_pdf = client
+            .get(format!("http://{addr}/sign/{token}/pdf"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(signer_pdf.status(), reqwest::StatusCode::OK);
+        assert_eq!(
+            signer_pdf
+                .headers()
+                .get("x-content-type-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            signer_pdf
+                .headers()
+                .get("referrer-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("no-referrer")
+        );
+        assert_eq!(
+            signer_pdf
+                .headers()
+                .get("x-frame-options")
+                .and_then(|v| v.to_str().ok()),
+            Some("SAMEORIGIN")
+        );
+        assert_eq!(
+            signer_pdf
+                .headers()
+                .get("content-security-policy")
+                .and_then(|v| v.to_str().ok()),
+            Some("default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'")
+        );
+        let bytes = signer_pdf.bytes().await.unwrap();
+        assert_eq!(bytes.as_ref(), pdf);
+
+        // Invalid token -> 404 Not Found
+        let bad_token = client
+            .get(format!("http://{addr}/sign/not_a_real_token/pdf"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_token.status(), reqwest::StatusCode::NOT_FOUND);
 
         handle.abort();
     }

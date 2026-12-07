@@ -455,8 +455,8 @@ pub async fn create_webhook(
     State(state): State<SharedState>,
     Json(req): Json<CreateWebhookRequest>,
 ) -> Response {
-    if req.url.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, "url is required").into_response();
+    if let Err(msg) = crate::state::validate_webhook_url(&req.url, state.allow_insecure_webhooks) {
+        return (StatusCode::BAD_REQUEST, msg).into_response();
     }
     let secret = req
         .secret

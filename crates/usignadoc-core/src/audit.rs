@@ -10,6 +10,8 @@ use crate::error::{CoreError, Result};
 /// Genesis prev_hash (96 hex chars = 384-bit SHA-384 zero digest) for the first entry in an envelope's audit chain.
 pub const GENESIS_HASH: &str = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
+const AUDIT_HASH_DOMAIN: &[u8] = b"usignadoc-audit-v1";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditAction {
@@ -113,6 +115,11 @@ impl AuditEntry {
     }
 }
 
+fn update_framed(hasher: &mut Sha384, field: &[u8]) {
+    hasher.update((field.len() as u64).to_be_bytes());
+    hasher.update(field);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compute_entry_hash(
     id: Uuid,
@@ -125,29 +132,30 @@ pub fn compute_entry_hash(
     prev_hash: &str,
 ) -> String {
     let mut hasher = Sha384::new();
-    hasher.update(prev_hash.as_bytes());
-    hasher.update(b"|");
-    hasher.update(id.to_string().as_bytes());
-    hasher.update(b"|");
-    hasher.update(envelope_id.to_string().as_bytes());
-    hasher.update(b"|");
-    hasher.update(seq.to_string().as_bytes());
-    hasher.update(b"|");
-    hasher.update(timestamp.to_rfc3339().as_bytes());
-    hasher.update(b"|");
-    hasher.update(actor.as_bytes());
-    hasher.update(b"|");
-    hasher.update(action.as_str().as_bytes());
-    hasher.update(b"|");
-    hasher.update(metadata_json.as_bytes());
+    hasher.update(AUDIT_HASH_DOMAIN);
+    update_framed(&mut hasher, prev_hash.as_bytes());
+    update_framed(&mut hasher, id.to_string().as_bytes());
+    update_framed(&mut hasher, envelope_id.to_string().as_bytes());
+    update_framed(&mut hasher, seq.to_string().as_bytes());
+    update_framed(&mut hasher, timestamp.to_rfc3339().as_bytes());
+    update_framed(&mut hasher, actor.as_bytes());
+    update_framed(&mut hasher, action.as_str().as_bytes());
+    update_framed(&mut hasher, metadata_json.as_bytes());
     hex::encode(hasher.finalize())
 }
 
 /// Verify that an ordered sequence of audit entries forms an unbroken,
 /// untampered hash chain starting from `GENESIS_HASH`.
 pub fn verify_audit_chain(entries: &[AuditEntry]) -> Result<()> {
+    let expected_envelope_id = entries.first().map(|e| e.envelope_id);
     let mut expected_prev = GENESIS_HASH;
     for (idx, entry) in entries.iter().enumerate() {
+        if Some(entry.envelope_id) != expected_envelope_id {
+            return Err(CoreError::AuditIntegrity {
+                index: idx,
+                reason: "envelope_id mismatch across audit chain".to_string(),
+            });
+        }
         let expected_seq = (idx as u64) + 1;
         if entry.seq != expected_seq {
             return Err(CoreError::AuditIntegrity {
@@ -228,6 +236,57 @@ mod tests {
             &e1.entry_hash,
         );
         e2.actor = "mallory@example.com".to_string();
+        assert!(verify_audit_chain(&[e1, e2]).is_err());
+    }
+
+    #[test]
+    fn pipe_delimiter_injection_produces_distinct_hashes() {
+        let id = Uuid::new_v4();
+        let env_id = Uuid::new_v4();
+        let ts = Utc::now();
+        let h1 = compute_entry_hash(
+            id,
+            env_id,
+            1,
+            ts,
+            "alice|signer_signed",
+            AuditAction::EnvelopeCreated,
+            "{}",
+            GENESIS_HASH,
+        );
+        let h2 = compute_entry_hash(
+            id,
+            env_id,
+            1,
+            ts,
+            "alice",
+            AuditAction::SignerSigned,
+            "envelope_created|{}",
+            GENESIS_HASH,
+        );
+        assert_ne!(h1, h2);
+    }
+
+    #[test]
+    fn mismatched_envelope_id_fails_chain_verification() {
+        let env1 = Uuid::new_v4();
+        let env2 = Uuid::new_v4();
+        let e1 = AuditEntry::new(
+            env1,
+            1,
+            "alice@example.com",
+            AuditAction::EnvelopeCreated,
+            "{}",
+            GENESIS_HASH,
+        );
+        let e2 = AuditEntry::new(
+            env2,
+            2,
+            "bob@example.com",
+            AuditAction::SignerSigned,
+            "{}",
+            &e1.entry_hash,
+        );
         assert!(verify_audit_chain(&[e1, e2]).is_err());
     }
 }

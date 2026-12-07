@@ -672,16 +672,16 @@ pub async fn envelope_detail(
         if env.sealed_pdf_sha256.is_some() {
             format!(
                 r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/verify-seal" target="_blank">{ICON_SHIELD_CHECK} Verify Seal JSON</a>
-<a class="btn btn-primary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download Sealed PDF</a>"#
+<a class="btn btn-primary" href="/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download Sealed PDF</a>"#
             )
         } else if env.status != EnvelopeStatus::Voided {
             format!(
                 r#"<form action="/envelopes/{id}/void" method="post" style="display:inline"><button type="submit" class="btn btn-secondary">Void Envelope</button></form>
-<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
+<a class="btn btn-secondary" href="/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
             )
         } else {
             format!(
-                r#"<a class="btn btn-secondary" href="/api/v1/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
+                r#"<a class="btn btn-secondary" href="/envelopes/{id}/pdf">{ICON_DOWNLOAD} Download PDF</a>"#
             )
         },
     );
@@ -752,7 +752,7 @@ pub async fn envelope_detail(
         </div>
         {status_pill}
       </div>
-      <iframe class="pdf-frame" src="/api/v1/envelopes/{id}/pdf"></iframe>
+      <iframe class="pdf-frame" src="/envelopes/{id}/pdf"></iframe>
     </section>
 
     <section class="card">
@@ -888,9 +888,9 @@ pub async fn signing_portal(
   <div class="sign-viewer">
     <div class="sign-viewer-bar">
       <div style="display:flex;align-items:center;gap:8px;font-weight:600">{ICON_LOCK} {title}</div>
-      <a href="/api/v1/envelopes/{env_id}/pdf" target="_blank" style="color:#a1a1aa;font-size:12px">Open PDF in new tab</a>
+      <a href="/sign/{token}/pdf" target="_blank" style="color:#a1a1aa;font-size:12px">Open PDF in new tab</a>
     </div>
-    <iframe src="/api/v1/envelopes/{env_id}/pdf"></iframe>
+    <iframe src="/sign/{token}/pdf"></iframe>
   </div>
 
   <aside class="sign-panel">
@@ -919,7 +919,6 @@ pub async fn signing_portal(
   </aside>
 </div>"#,
         title = esc(&env.title),
-        env_id = env.id,
         name = esc(&signer.name),
         email = esc(&signer.email),
         role = esc(&signer.role),
@@ -927,6 +926,18 @@ pub async fn signing_portal(
     );
 
     standalone_shell(&format!("Sign {}", env.title), &body).into_response()
+}
+
+pub async fn envelope_pdf(State(state): State<SharedState>, Path(id): Path<Uuid>) -> Response {
+    crate::api::download_pdf(State(state), Path(id)).await
+}
+
+pub async fn signer_pdf(State(state): State<SharedState>, Path(token): Path<String>) -> Response {
+    let signer = match state.store.get_signer_by_token(&token) {
+        Ok(s) => s,
+        Err(_) => return (StatusCode::NOT_FOUND, "Invalid signing link").into_response(),
+    };
+    crate::api::download_pdf(State(state), Path(signer.envelope_id)).await
 }
 
 pub async fn submit_signature(
@@ -1346,8 +1357,8 @@ pub async fn create_webhook_form(
     State(state): State<SharedState>,
     Form(form): Form<CreateWebhookForm>,
 ) -> Response {
-    if form.url.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, "Webhook URL is required").into_response();
+    if let Err(msg) = crate::state::validate_webhook_url(&form.url, state.allow_insecure_webhooks) {
+        return (StatusCode::BAD_REQUEST, msg).into_response();
     }
     let secret = form
         .secret

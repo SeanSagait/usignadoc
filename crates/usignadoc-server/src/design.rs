@@ -496,7 +496,7 @@ pub fn status_badge(status: &str) -> String {
         "sent" | "partially_signed" | "pending" => "badge badge-sent",
         _ => "badge badge-draft",
     };
-    format!("<span class=\"{cls}\">{label}</span>")
+    format!("<span class=\"{cls}\">{label}</span>", label = esc(label))
 }
 
 pub fn stat_card(label: &str, value: &str, sub: &str, icon: &str) -> String {

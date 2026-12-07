@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 
 use chrono::Utc;
@@ -17,6 +18,8 @@ use usignadoc_core::{AuditEntry, SignatureField, Signer};
 pub type Result<T> = std::result::Result<T, PdfError>;
 
 const SEAL_CONTEXT: &[u8] = b"usignadoc-seal-v1";
+const SEAL_CLASSICAL_DOMAIN: &[u8] = b"usignadoc-seal-classical-v1";
+const SEAL_PQC_DOMAIN: &[u8] = b"usignadoc-seal-pqc-v1";
 const PQC_BIND_DOMAIN: &[u8] = b"usignadoc-pqc-bind-v1";
 const PQC_ALG_ID: &str = "ML-DSA-65-FIPS204";
 const CLASSICAL_ALG_ID: &str = "Ed25519-SHA384";
@@ -113,24 +116,30 @@ pub fn generate_signing_key() -> HybridSigningKey {
     HybridSigningKey { classical, pqc }
 }
 
+fn load_signing_key_from_path(path: &Path) -> Result<HybridSigningKey> {
+    let raw = fs::read_to_string(path)?;
+    let persisted: PersistedHybridKey = serde_json::from_str(&raw)?;
+    let classical_bytes: [u8; 32] = hex::decode(&persisted.classical_seed_hex)
+        .map_err(|e| PdfError::InvalidKey(format!("bad classical seed hex: {e}")))?
+        .try_into()
+        .map_err(|_| PdfError::InvalidKey("classical seed must be 32 bytes".to_string()))?;
+    let pqc_bytes: [u8; 32] = hex::decode(&persisted.pqc_seed_hex)
+        .map_err(|e| PdfError::InvalidKey(format!("bad pqc seed hex: {e}")))?
+        .try_into()
+        .map_err(|_| PdfError::InvalidKey("pqc seed must be 32 bytes".to_string()))?;
+    let classical = EdSigningKey::from_bytes(&classical_bytes);
+    let pqc = MlSigningKey::<MlDsa65>::from_seed(&B32::from(pqc_bytes));
+    Ok(HybridSigningKey { classical, pqc })
+}
+
 /// Load a persistent Hybrid Ed25519 + ML-DSA-65 signing keypair from `path`,
 /// or generate and save a new one as JSON if the file does not exist yet.
 pub fn load_or_generate_signing_key(path: impl AsRef<Path>) -> Result<HybridSigningKey> {
     let path = path.as_ref();
-    if path.exists() {
-        let raw = fs::read_to_string(path)?;
-        let persisted: PersistedHybridKey = serde_json::from_str(&raw)?;
-        let classical_bytes: [u8; 32] = hex::decode(&persisted.classical_seed_hex)
-            .map_err(|e| PdfError::InvalidKey(format!("bad classical seed hex: {e}")))?
-            .try_into()
-            .map_err(|_| PdfError::InvalidKey("classical seed must be 32 bytes".to_string()))?;
-        let pqc_bytes: [u8; 32] = hex::decode(&persisted.pqc_seed_hex)
-            .map_err(|e| PdfError::InvalidKey(format!("bad pqc seed hex: {e}")))?
-            .try_into()
-            .map_err(|_| PdfError::InvalidKey("pqc seed must be 32 bytes".to_string()))?;
-        let classical = EdSigningKey::from_bytes(&classical_bytes);
-        let pqc = MlSigningKey::<MlDsa65>::from_seed(&B32::from(pqc_bytes));
-        return Ok(HybridSigningKey { classical, pqc });
+    match load_signing_key_from_path(path) {
+        Ok(key) => return Ok(key),
+        Err(PdfError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
 
     let mut csprng = rand::rngs::OsRng;
@@ -150,11 +159,25 @@ pub fn load_or_generate_signing_key(path: impl AsRef<Path>) -> Result<HybridSign
         pqc_seed_hex: hex::encode(pqc_bytes),
     };
     let json = serde_json::to_string_pretty(&persisted)?;
-    fs::write(path, json)?;
 
-    let classical = EdSigningKey::from_bytes(&classical_bytes);
-    let pqc = MlSigningKey::<MlDsa65>::from_seed(&B32::from(pqc_bytes));
-    Ok(HybridSigningKey { classical, pqc })
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+
+    match opts.open(path) {
+        Ok(mut file) => {
+            file.write_all(json.as_bytes())?;
+            let classical = EdSigningKey::from_bytes(&classical_bytes);
+            let pqc = MlSigningKey::<MlDsa65>::from_seed(&B32::from(pqc_bytes));
+            Ok(HybridSigningKey { classical, pqc })
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => load_signing_key_from_path(path),
+        Err(e) => Err(PdfError::Io(e)),
+    }
 }
 
 /// Generate a minimal valid single-page PDF in pure Rust (great for demos and tests).
@@ -229,13 +252,14 @@ pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInfo> {
 /// Domain-separated, length-prefixed SHA-384 digest (192-bit collision resistance,
 /// matching ML-DSA-65's NIST Category 3 security level).
 fn compute_byterange_digest(
+    domain: &[u8],
     part1: &[u8],
     part2: &[u8],
     audit_root: &str,
     extra_binding: &[u8],
 ) -> [u8; 48] {
     let mut hasher = Sha384::new();
-    hasher.update(SEAL_CONTEXT);
+    hasher.update(domain);
     hasher.update((part1.len() as u64).to_be_bytes());
     hasher.update(part1);
     hasher.update((part2.len() as u64).to_be_bytes());
@@ -462,7 +486,13 @@ pub fn seal_pdf(
         "usignadoc.classical.v1",
         2048,
         |part1, part2| {
-            let digest = compute_byterange_digest(part1, part2, &audit_root, pqc_key_binding.as_bytes());
+            let digest = compute_byterange_digest(
+                SEAL_CLASSICAL_DOMAIN,
+                part1,
+                part2,
+                &audit_root,
+                pqc_key_binding.as_bytes(),
+            );
             let sig: EdSignature = signing_key.classical.sign(&digest);
             let env = ClassicalSigEnvelope {
                 alg: CLASSICAL_ALG_ID.to_string(),
@@ -484,7 +514,7 @@ pub fn seal_pdf(
         "usignadoc.pqc.mldsa65.v1",
         16384,
         |part1, part2| {
-            let digest = compute_byterange_digest(part1, part2, &audit_root, &[]);
+            let digest = compute_byterange_digest(SEAL_PQC_DOMAIN, part1, part2, &audit_root, &[]);
             let sig = signing_key
                 .pqc
                 .expanded_key()
@@ -521,6 +551,8 @@ pub fn seal_pdf(
 struct ParsedSigBlock {
     subfilter: String,
     byterange: [usize; 4],
+    lt_pos: usize,
+    gt_pos: usize,
     payload: Vec<u8>,
 }
 
@@ -583,13 +615,18 @@ fn find_sig_blocks(pdf: &[u8]) -> Result<Vec<ParsedSigBlock>> {
             .map(|i| i + 1)
             .unwrap_or(0);
 
+        let lt_pos = start + hex_start - 1;
+        let gt_pos = start + hex_start + hex_end;
+
         blocks.push(ParsedSigBlock {
             subfilter,
             byterange,
+            lt_pos,
+            gt_pos,
             payload: raw_bytes[..trimmed_len].to_vec(),
         });
 
-        search_from = start + hex_start + hex_end;
+        search_from = gt_pos;
     }
 
     Ok(blocks)
@@ -608,21 +645,72 @@ fn slice_byterange(pdf: &[u8], br: [usize; 4]) -> Result<(&[u8], &[u8])> {
     Ok((&pdf[br[0]..end1], &pdf[br[2]..end2]))
 }
 
+fn validate_sig_byterange(block: &ParsedSigBlock, label: &str) -> Result<()> {
+    let expected_after_gt = block
+        .gt_pos
+        .checked_add(1)
+        .ok_or_else(|| PdfError::SealVerification(format!("{label} ByteRange overflow")))?;
+    if block.byterange[0] != 0
+        || block.byterange[1] != block.lt_pos
+        || block.byterange[2] != expected_after_gt
+    {
+        return Err(PdfError::SealVerification(format!(
+            "{label} ByteRange has unauthenticated gap around /Contents"
+        )));
+    }
+    Ok(())
+}
+
 /// Fail-closed hybrid verifier:
 /// 1. Verifies Update 1 (Classical Ed25519) over its exact `/ByteRange`.
 /// 2. Enforces anti-strip protection: because Update 1 commits to `pqc_key_binding_sha384`,
 ///    verification FAILS CLOSED if Update 2 (ML-DSA-65) is missing, if Update 2 does not
 ///    cover Update 1, if its public key does not match the bound hash, or if ML-DSA-65 fails.
 pub fn verify_pdf_seal(sealed_pdf: &[u8]) -> Result<SealMetadata> {
+    verify_pdf_seal_inner(sealed_pdf, None)
+}
+
+/// Fail-closed hybrid verifier that additionally pins both the expected classical (Ed25519)
+/// and post-quantum (ML-DSA-65) public keys from `expected_key`.
+pub fn verify_pdf_seal_with_key(
+    sealed_pdf: &[u8],
+    expected_key: &HybridSigningKey,
+) -> Result<SealMetadata> {
+    verify_pdf_seal_inner(sealed_pdf, Some(expected_key))
+}
+
+fn verify_pdf_seal_inner(
+    sealed_pdf: &[u8],
+    expected_key: Option<&HybridSigningKey>,
+) -> Result<SealMetadata> {
     let blocks = find_sig_blocks(sealed_pdf)?;
-    let classical_block = blocks
+    let classical_blocks: Vec<&ParsedSigBlock> = blocks
         .iter()
-        .find(|b| b.subfilter == "usignadoc.classical.v1")
-        .ok_or_else(|| PdfError::SealVerification("missing classical /Sig block".to_string()))?;
+        .filter(|b| b.subfilter == "usignadoc.classical.v1")
+        .collect();
+    if classical_blocks.is_empty() {
+        return Err(PdfError::SealVerification(
+            "missing classical /Sig block".to_string(),
+        ));
+    }
+    if classical_blocks.len() > 1 {
+        return Err(PdfError::SealVerification(
+            "duplicate classical /Sig blocks".to_string(),
+        ));
+    }
+    let classical_block = classical_blocks[0];
+    validate_sig_byterange(classical_block, "classical")?;
 
     let c_env: ClassicalSigEnvelope = serde_json::from_slice(&classical_block.payload)?;
+    if c_env.alg != CLASSICAL_ALG_ID {
+        return Err(PdfError::SealVerification(format!(
+            "unexpected classical algorithm: {}",
+            c_env.alg
+        )));
+    }
     let (c_p1, c_p2) = slice_byterange(sealed_pdf, classical_block.byterange)?;
     let c_digest = compute_byterange_digest(
+        SEAL_CLASSICAL_DOMAIN,
         c_p1,
         c_p2,
         &c_env.audit_root_hash,
@@ -633,6 +721,13 @@ pub fn verify_pdf_seal(sealed_pdf: &[u8]) -> Result<SealMetadata> {
         .map_err(|e| PdfError::SealVerification(format!("bad classical pubkey: {e}")))?
         .try_into()
         .map_err(|_| PdfError::SealVerification("classical pubkey must be 32 bytes".to_string()))?;
+    if let Some(key) = expected_key
+        && c_pub_bytes != key.classical.verifying_key().to_bytes()
+    {
+        return Err(PdfError::SealVerification(
+            "classical public key does not match pinned signing key".to_string(),
+        ));
+    }
     let c_sig_bytes: [u8; 64] = hex::decode(&c_env.signature_hex)
         .map_err(|e| PdfError::SealVerification(format!("bad classical sig: {e}")))?
         .try_into()
@@ -649,18 +744,33 @@ pub fn verify_pdf_seal(sealed_pdf: &[u8]) -> Result<SealMetadata> {
         return Err(PdfError::SealVerification("missing PQC key binding".to_string()));
     }
 
-    let pqc_block = blocks
+    let pqc_blocks: Vec<&ParsedSigBlock> = blocks
         .iter()
-        .find(|b| b.subfilter == "usignadoc.pqc.mldsa65.v1")
-        .ok_or_else(|| {
-            PdfError::SealVerification(
-                "PQC downgrade/strip detected: classical signature is bound to ML-DSA-65, but PQC /Sig block is missing".to_string(),
-            )
-        })?;
+        .filter(|b| b.subfilter == "usignadoc.pqc.mldsa65.v1")
+        .collect();
+    if pqc_blocks.is_empty() {
+        return Err(PdfError::SealVerification(
+            "PQC downgrade/strip detected: classical signature is bound to ML-DSA-65, but PQC /Sig block is missing".to_string(),
+        ));
+    }
+    if pqc_blocks.len() > 1 {
+        return Err(PdfError::SealVerification(
+            "duplicate PQC /Sig blocks".to_string(),
+        ));
+    }
+    let pqc_block = pqc_blocks[0];
+    validate_sig_byterange(pqc_block, "PQC")?;
+
+    // Validate PQC ByteRange bounds with checked_add before computing endpoints
+    let (p_p1, p_p2) = slice_byterange(sealed_pdf, pqc_block.byterange)?;
 
     // Ensure PQC incremental update covers the entire classical update and reaches EOF
-    let classical_end = classical_block.byterange[2] + classical_block.byterange[3];
-    let pqc_end = pqc_block.byterange[2] + pqc_block.byterange[3];
+    let classical_end = classical_block.byterange[2]
+        .checked_add(classical_block.byterange[3])
+        .ok_or_else(|| PdfError::SealVerification("classical ByteRange overflow".to_string()))?;
+    let pqc_end = pqc_block.byterange[2]
+        .checked_add(pqc_block.byterange[3])
+        .ok_or_else(|| PdfError::SealVerification("PQC ByteRange overflow".to_string()))?;
     if pqc_block.byterange[1] < classical_end {
         return Err(PdfError::SealVerification(
             "PQC ByteRange does not cover classical signature update".to_string(),
@@ -673,8 +783,31 @@ pub fn verify_pdf_seal(sealed_pdf: &[u8]) -> Result<SealMetadata> {
     }
 
     let p_env: PqcSigEnvelope = serde_json::from_slice(&pqc_block.payload)?;
+    if p_env.alg != PQC_ALG_ID {
+        return Err(PdfError::SealVerification(format!(
+            "unexpected PQC algorithm: {}",
+            p_env.alg
+        )));
+    }
+    if c_env.pqc_alg != p_env.alg
+        || c_env.audit_root_hash != p_env.audit_root_hash
+        || c_env.sealed_at != p_env.sealed_at
+    {
+        return Err(PdfError::SealVerification(
+            "classical and PQC signature envelopes disagree on metadata".to_string(),
+        ));
+    }
+
     let p_pub_bytes = hex::decode(&p_env.public_key_hex)
         .map_err(|e| PdfError::SealVerification(format!("bad PQC pubkey hex: {e}")))?;
+    if let Some(key) = expected_key {
+        let expected_pqc_vk = key.pqc.expanded_key().verifying_key().encode();
+        if p_pub_bytes.as_slice() != expected_pqc_vk.as_slice() {
+            return Err(PdfError::SealVerification(
+                "PQC public key does not match pinned signing key".to_string(),
+            ));
+        }
+    }
     let recomputed_binding = compute_pqc_key_binding(&p_env.alg, &p_pub_bytes);
     if recomputed_binding != c_env.pqc_key_binding_sha384 {
         return Err(PdfError::SealVerification(
@@ -693,8 +826,7 @@ pub fn verify_pdf_seal(sealed_pdf: &[u8]) -> Result<SealMetadata> {
     let p_sig = MlSignature::<MlDsa65>::decode(&p_sig_encoded)
         .ok_or_else(|| PdfError::SealVerification("malformed ML-DSA-65 signature".to_string()))?;
 
-    let (p_p1, p_p2) = slice_byterange(sealed_pdf, pqc_block.byterange)?;
-    let p_digest = compute_byterange_digest(p_p1, p_p2, &p_env.audit_root_hash, &[]);
+    let p_digest = compute_byterange_digest(SEAL_PQC_DOMAIN, p_p1, p_p2, &p_env.audit_root_hash, &[]);
 
     if !p_vk.verify_with_context(&p_digest, SEAL_CONTEXT, &p_sig) {
         return Err(PdfError::SealVerification(
@@ -806,6 +938,82 @@ mod tests {
         assert_eq!(
             key1.pqc.expanded_key().verifying_key().encode().as_slice(),
             key2.pqc.expanded_key().verifying_key().encode().as_slice()
+        );
+    }
+
+    #[test]
+    fn byterange_gap_around_contents_is_rejected() {
+        let (mut sealed, meta) = make_sealed_fixture();
+        // Replace the classical ByteRange with one that leaves a 1-byte gap before '<'
+        let orig_br = format!(
+            "[{} {} {} {}]",
+            meta.classical_byterange[0],
+            meta.classical_byterange[1],
+            meta.classical_byterange[2],
+            meta.classical_byterange[3]
+        );
+        let gapped_br = format!(
+            "[{} {} {} {}]",
+            meta.classical_byterange[0],
+            meta.classical_byterange[1] - 1,
+            meta.classical_byterange[2],
+            meta.classical_byterange[3]
+        );
+        let pos = sealed
+            .windows(orig_br.len())
+            .position(|w| w == orig_br.as_bytes())
+            .expect("classical ByteRange not found");
+        let padded = format!("{:<width$}", gapped_br, width = orig_br.len());
+        sealed[pos..pos + orig_br.len()].copy_from_slice(padded.as_bytes());
+
+        let err = verify_pdf_seal(&sealed).unwrap_err();
+        assert!(
+            err.to_string().contains("unauthenticated gap"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn duplicate_sig_blocks_are_rejected() {
+        let (mut sealed, meta) = make_sealed_fixture();
+        // Append a second classical /Sig block after the sealed PDF
+        let after_classical = meta.classical_byterange[2] + meta.classical_byterange[3];
+        let classical_marker = b"/Type /Sig /Filter /Adobe.PPKLite /SubFilter /usignadoc.classical.v1";
+        let start = sealed
+            .windows(classical_marker.len())
+            .position(|w| w == classical_marker)
+            .expect("classical /Sig block not found");
+        let dup_slice = sealed[start..after_classical].to_vec();
+        sealed.extend_from_slice(&dup_slice);
+
+        let err = verify_pdf_seal(&sealed).unwrap_err();
+        assert!(
+            err.to_string().contains("duplicate classical /Sig blocks"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn verify_pdf_seal_with_key_rejects_wrong_key() {
+        let pdf = create_sample_pdf("Pinned Key Test", &["Body"]).unwrap();
+        let env_id = Uuid::new_v4();
+        let audit = AuditEntry::new(
+            env_id,
+            1,
+            "alice@example.com",
+            AuditAction::EnvelopeCreated,
+            "{}",
+            GENESIS_HASH,
+        );
+        let signing_key = generate_signing_key();
+        let wrong_key = generate_signing_key();
+        let (sealed, _) = seal_pdf(&pdf, "Pinned", &[], &[], &[audit], &signing_key).unwrap();
+
+        assert!(verify_pdf_seal_with_key(&sealed, &signing_key).is_ok());
+        let err = verify_pdf_seal_with_key(&sealed, &wrong_key).unwrap_err();
+        assert!(
+            err.to_string().contains("does not match pinned signing key"),
+            "unexpected error: {err}"
         );
     }
 }

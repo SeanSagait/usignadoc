@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +27,8 @@ pub struct AppState {
     pub webhook_secret: String,
     pub api_key: Option<String>,
     pub http_client: reqwest::Client,
+    pub webhook_client: reqwest::Client,
+    pub allow_insecure_webhooks: bool,
     pub siem_url: Option<String>,
     pub siem_token: Option<String>,
     pub resend_api_key: Option<String>,
@@ -34,11 +37,106 @@ pub struct AppState {
     pub oidc: Option<Arc<OidcAuth>>,
 }
 
+fn is_blocked_ipv4(ip: Ipv4Addr, allow_localhost_http: bool) -> bool {
+    if ip.is_unspecified()
+        || ip.is_link_local()
+        || ip.is_private()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+    {
+        return true;
+    }
+    if ip.is_loopback() && !allow_localhost_http {
+        return true;
+    }
+    false
+}
+
+fn is_blocked_ipv6(ip: Ipv6Addr, allow_localhost_http: bool) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_blocked_ipv4(v4, allow_localhost_http);
+    }
+    if ip.is_unspecified() || ip.is_multicast() {
+        return true;
+    }
+    let seg0 = ip.segments()[0];
+    let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+    let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
+    if is_link_local || is_unique_local {
+        return true;
+    }
+    if ip.is_loopback() && !allow_localhost_http {
+        return true;
+    }
+    false
+}
+
+/// Validate a webhook destination URL against SSRF targets.
+///
+/// Requires `https://` unless `allow_localhost_http` is enabled (for local development/tests),
+/// and rejects loopback, link-local/IMDS, private RFC1918/ULA, and unspecified addresses.
+pub fn validate_webhook_url(url: &str, allow_localhost_http: bool) -> Result<(), String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("Webhook URL is required".to_string());
+    }
+    let parsed =
+        reqwest::Url::parse(trimmed).map_err(|e| format!("Invalid webhook URL: {e}"))?;
+
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_localhost_http => {}
+        "http" => {
+            return Err("Webhook URL must use https:// (set USIGNADOC_ALLOW_INSECURE_WEBHOOKS=1 for local dev)".to_string());
+        }
+        other => {
+            return Err(format!("Unsupported webhook URL scheme: {other}"));
+        }
+    }
+
+    let Some(raw_host) = parsed.host_str() else {
+        return Err("Webhook URL must include a host".to_string());
+    };
+    let host_unbracketed = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host);
+
+    if let Ok(ip) = host_unbracketed.parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => is_blocked_ipv4(v4, allow_localhost_http),
+            std::net::IpAddr::V6(v6) => is_blocked_ipv6(v6, allow_localhost_http),
+        };
+        if blocked {
+            return Err(format!("Webhook URL targets a blocked IP address: {ip}"));
+        }
+    } else {
+        let lower = raw_host.to_ascii_lowercase();
+        if lower.is_empty() {
+            return Err("Webhook URL host is empty".to_string());
+        }
+        if !allow_localhost_http && (lower == "localhost" || lower.ends_with(".localhost")) {
+            return Err("Webhook URL cannot target localhost".to_string());
+        }
+    }
+
+    Ok(())
+}
+
 impl AppState {
     /// Build a pure-Rust TLS `reqwest::Client` with the standard 10s timeout.
     pub fn build_http_client() -> reqwest::Result<reqwest::Client> {
         reqwest::Client::builder()
             .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
+            .build()
+    }
+
+    /// Build a dedicated webhook `reqwest::Client` that never follows redirects (SSRF defense).
+    pub fn build_webhook_client() -> reqwest::Result<reqwest::Client> {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
     }
 
@@ -142,7 +240,7 @@ impl AppState {
             let event_header = event_name.to_string();
             tokio::spawn(async move {
                 let outcome = state
-                    .http_client
+                    .webhook_client
                     .post(&url)
                     .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
                     .header("Content-Type", "application/json")
@@ -262,7 +360,10 @@ impl AppState {
                 "Hello {signer_name},\n\nYou have been invited to review and sign \"{title}\".\n\nOpen your secure signing link:\n{signing_link}\n\n— Usignadoc"
             );
             let html = format!(
-                "<p>Hello {signer_name},</p><p>You have been invited to review and sign <strong>{title}</strong>.</p><p><a href=\"{signing_link}\">Review &amp; Sign Document</a></p><p>Or copy this link: {signing_link}</p>"
+                "<p>Hello {signer_name_esc},</p><p>You have been invited to review and sign <strong>{title_esc}</strong>.</p><p><a href=\"{signing_link_esc}\">Review &amp; Sign Document</a></p><p>Or copy this link: {signing_link_esc}</p>",
+                signer_name_esc = crate::design::esc(&signer_name),
+                title_esc = crate::design::esc(&title),
+                signing_link_esc = crate::design::esc(&signing_link),
             );
             let payload = serde_json::json!({
                 "from": from,
@@ -373,6 +474,8 @@ mod tests {
             webhook_secret: "whsec_default".to_string(),
             api_key: None,
             http_client: AppState::build_http_client().unwrap(),
+            webhook_client: AppState::build_webhook_client().unwrap(),
+            allow_insecure_webhooks: true,
             siem_url: None,
             siem_token: None,
             resend_api_key: None,
@@ -472,6 +575,8 @@ mod tests {
             webhook_secret: "whsec_default".to_string(),
             api_key: None,
             http_client: AppState::build_http_client().unwrap(),
+            webhook_client: AppState::build_webhook_client().unwrap(),
+            allow_insecure_webhooks: false,
             siem_url: Some(format!("http://{addr}/ingest")),
             siem_token: Some("siem_secret_token_123".to_string()),
             resend_api_key: None,

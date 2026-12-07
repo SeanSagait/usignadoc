@@ -37,6 +37,9 @@ pub fn sign_webhook_payload(secret: &[u8], body: &[u8]) -> String {
 
 /// Constant-time verification of an `X-Usignadoc-Signature` header (`sha256=<hex>`).
 pub fn verify_webhook_signature(secret: &[u8], body: &[u8], signature_header: &str) -> bool {
+    if secret.is_empty() {
+        return false;
+    }
     let Some(hex_sig) = signature_header.strip_prefix("sha256=") else {
         return false;
     };
@@ -61,5 +64,7 @@ mod tests {
         assert!(verify_webhook_signature(secret, body, &sig));
         assert!(!verify_webhook_signature(b"wrong", body, &sig));
         assert!(!verify_webhook_signature(secret, b"tampered", &sig));
+        let empty_sig = sign_webhook_payload(b"", body);
+        assert!(!verify_webhook_signature(b"", body, &empty_sig));
     }
 }

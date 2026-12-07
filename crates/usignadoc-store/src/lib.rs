@@ -121,6 +121,7 @@ pub struct WebhookSubscription {
     pub id: Uuid,
     pub url: String,
     pub description: String,
+    #[serde(default, skip_serializing)]
     pub secret: String,
     pub active: bool,
     pub created_at: DateTime<Utc>,
