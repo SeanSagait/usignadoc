@@ -22,7 +22,7 @@ use usignadoc_pdf::load_or_generate_signing_key;
 use usignadoc_store::{BlobStore, InlineSqliteBlobStore, LocalFsBlobStore, SqliteStore};
 
 use crate::auth::{OidcAuth, OidcConfig};
-use crate::state::AppState;
+use crate::state::{AppState, SmtpConfig};
 
 async fn security_headers(req: Request, next: Next) -> Response {
     let mut resp = next.run(req).await;
@@ -143,6 +143,14 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Usignadoc <noreply@usignadoc.local>".to_string());
+    let smtp = SmtpConfig::from_env(&email_from);
+    if let Some(ref cfg) = smtp {
+        tracing::info!(
+            smtp_host = %cfg.host,
+            smtp_port = cfg.port,
+            "Pure-Rust SMTP STARTTLS email transport enabled"
+        );
+    }
     let public_url = std::env::var("USIGNADOC_PUBLIC_URL")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -188,6 +196,7 @@ async fn main() -> anyhow::Result<()> {
         allow_insecure_webhooks,
         siem_url,
         siem_token,
+        smtp,
         resend_api_key,
         email_from,
         public_url,
@@ -239,6 +248,7 @@ mod tests {
             allow_insecure_webhooks: false,
             siem_url: None,
             siem_token: None,
+            smtp: None,
             resend_api_key: None,
             email_from: "Usignadoc <noreply@usignadoc.local>".to_string(),
             public_url: "http://127.0.0.1:3000".to_string(),

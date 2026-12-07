@@ -6,6 +6,9 @@ use std::time::Duration;
 
 use axum::http::HeaderMap;
 use chrono::Utc;
+use lettre::message::{Mailbox, MultiPart};
+use lettre::transport::smtp::authentication::Credentials;
+use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use usignadoc_core::{
     AuditAction, AuditEntry, Envelope, Signer, WebhookEvent, WebhookPayload, sign_webhook_payload,
 };
@@ -17,6 +20,93 @@ use crate::auth::{OidcAuth, SessionClaims, extract_session_from_headers};
 
 const HTTP_TIMEOUT_SECS: u64 = 10;
 const RESEND_API_URL: &str = "https://api.resend.com/emails";
+const DEFAULT_SMTP_PORT: u16 = 587;
+
+#[derive(Clone)]
+pub struct SmtpConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: Option<String>,
+    pub pass: Option<String>,
+    pub from: String,
+}
+
+impl std::fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("user", &self.user)
+            .field("pass", &self.pass.as_ref().map(|_| "[REDACTED]"))
+            .field("from", &self.from)
+            .finish()
+    }
+}
+
+impl SmtpConfig {
+    /// Load SMTP configuration from environment variables when `USIGNADOC_SMTP_HOST` is set.
+    pub fn from_env(email_from: &str) -> Option<Self> {
+        let host = std::env::var("USIGNADOC_SMTP_HOST")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())?;
+        let port = std::env::var("USIGNADOC_SMTP_PORT")
+            .ok()
+            .and_then(|s| s.trim().parse::<u16>().ok())
+            .unwrap_or(DEFAULT_SMTP_PORT);
+        let user = std::env::var("USIGNADOC_SMTP_USER")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let pass = std::env::var("USIGNADOC_SMTP_PASS")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        Some(Self {
+            host,
+            port,
+            user,
+            pass,
+            from: email_from.to_string(),
+        })
+    }
+
+    /// Build a multipart plain-text + HTML signing-link email message.
+    pub fn build_signing_message(
+        &self,
+        to_email: &str,
+        signer_name: &str,
+        title: &str,
+        signing_link: &str,
+    ) -> Result<Message, String> {
+        let from_mailbox: Mailbox = self
+            .from
+            .parse()
+            .map_err(|e| format!("Invalid SMTP From address '{}': {e}", self.from))?;
+        let to_mailbox: Mailbox = to_email
+            .parse()
+            .map_err(|e| format!("Invalid recipient email '{to_email}': {e}"))?;
+
+        let subject = format!("Signature requested: {title}");
+        let text = format!(
+            "Hello {signer_name},\n\nYou have been invited to review and sign \"{title}\".\n\nOpen your secure signing link:\n{signing_link}\n\n— Usignadoc"
+        );
+        let html = format!(
+            "<p>Hello {signer_name_esc},</p><p>You have been invited to review and sign <strong>{title_esc}</strong>.</p><p><a href=\"{signing_link_esc}\">Review &amp; Sign Document</a></p><p>Or copy this link: {signing_link_esc}</p>",
+            signer_name_esc = crate::design::esc(signer_name),
+            title_esc = crate::design::esc(title),
+            signing_link_esc = crate::design::esc(signing_link),
+        );
+
+        Message::builder()
+            .from(from_mailbox)
+            .to(to_mailbox)
+            .subject(subject)
+            .multipart(MultiPart::alternative_plain_html(text, html))
+            .map_err(|e| format!("Failed to build SMTP message: {e}"))
+    }
+}
 
 #[derive(Debug)]
 pub struct AppState {
@@ -31,6 +121,7 @@ pub struct AppState {
     pub allow_insecure_webhooks: bool,
     pub siem_url: Option<String>,
     pub siem_token: Option<String>,
+    pub smtp: Option<SmtpConfig>,
     pub resend_api_key: Option<String>,
     pub email_from: String,
     pub public_url: String,
@@ -328,10 +419,77 @@ impl AppState {
         Ok(entry)
     }
 
-    /// Send a transactional signing-link email via Resend when configured, or log the link locally.
+    /// Send a transactional signing-link email via SMTP (STARTTLS) or Resend when configured,
+    /// or log the link locally.
     pub fn send_signing_email(&self, signer: &Signer, envelope_title: &str) {
         let base = self.public_url.trim_end_matches('/');
         let signing_link = format!("{base}/sign/{}", signer.signing_token);
+
+        if let Some(smtp) = self.smtp.clone() {
+            let to_email = signer.email.clone();
+            let signer_name = signer.name.clone();
+            let title = envelope_title.to_string();
+
+            tokio::spawn(async move {
+                let message = match smtp.build_signing_message(
+                    &to_email,
+                    &signer_name,
+                    &title,
+                    &signing_link,
+                ) {
+                    Ok(msg) => msg,
+                    Err(err) => {
+                        tracing::warn!(
+                            signer_email = %to_email,
+                            error = %err,
+                            "Failed to construct SMTP signing email"
+                        );
+                        return;
+                    }
+                };
+
+                let mut builder = match AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(
+                    &smtp.host,
+                ) {
+                    Ok(b) => b
+                        .port(smtp.port)
+                        .timeout(Some(Duration::from_secs(HTTP_TIMEOUT_SECS))),
+                    Err(err) => {
+                        tracing::warn!(
+                            smtp_host = %smtp.host,
+                            error = %err,
+                            "Failed to initialize SMTP STARTTLS transport"
+                        );
+                        return;
+                    }
+                };
+
+                if let (Some(user), Some(pass)) = (smtp.user, smtp.pass) {
+                    builder = builder.credentials(Credentials::new(user, pass));
+                }
+
+                let mailer = builder.build();
+                match mailer.send(message).await {
+                    Ok(_) => {
+                        tracing::info!(
+                            signer_email = %to_email,
+                            envelope_title = %title,
+                            smtp_host = %smtp.host,
+                            "Transactional signing email dispatched via SMTP"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            signer_email = %to_email,
+                            smtp_host = %smtp.host,
+                            error = %err,
+                            "Failed to dispatch signing email via SMTP"
+                        );
+                    }
+                }
+            });
+            return;
+        }
 
         let Some(api_key) = self
             .resend_api_key
@@ -343,7 +501,7 @@ impl AppState {
                 signer_name = %signer.name,
                 envelope_title = %envelope_title,
                 signing_link = %signing_link,
-                "Signing link ready (set USIGNADOC_RESEND_API_KEY to dispatch transactional email)"
+                "Signing link ready (set USIGNADOC_SMTP_HOST or USIGNADOC_RESEND_API_KEY to dispatch transactional email)"
             );
             return;
         };
@@ -478,6 +636,7 @@ mod tests {
             allow_insecure_webhooks: true,
             siem_url: None,
             siem_token: None,
+            smtp: None,
             resend_api_key: None,
             email_from: "Usignadoc <noreply@usignadoc.local>".to_string(),
             public_url: "http://127.0.0.1:3000".to_string(),
@@ -579,6 +738,7 @@ mod tests {
             allow_insecure_webhooks: false,
             siem_url: Some(format!("http://{addr}/ingest")),
             siem_token: Some("siem_secret_token_123".to_string()),
+            smtp: None,
             resend_api_key: None,
             email_from: "Usignadoc <noreply@usignadoc.local>".to_string(),
             public_url: "http://127.0.0.1:3000".to_string(),
@@ -600,5 +760,52 @@ mod tests {
         assert_eq!(received_entry.entry_hash, recorded.entry_hash);
 
         server_handle.abort();
+    }
+
+    #[test]
+    fn smtp_config_builds_escaped_multipart_signing_message() {
+        let smtp = SmtpConfig {
+            host: "smtp.example.com".to_string(),
+            port: 587,
+            user: Some("mailer@example.com".to_string()),
+            pass: Some("super_secret_smtp_pass".to_string()),
+            from: "Usignadoc <noreply@example.com>".to_string(),
+        };
+
+        // Debug output must redact password
+        let debug_str = format!("{smtp:?}");
+        assert!(!debug_str.contains("super_secret_smtp_pass"));
+        assert!(debug_str.contains("[REDACTED]"));
+
+        let msg = smtp
+            .build_signing_message(
+                "alice@partner.com",
+                "Alice <script> & Co.",
+                "MSA \"2026\" & NDA",
+                "https://sign.example.com/sign/tok_123?a=1&b=2",
+            )
+            .expect("should build valid multipart SMTP message");
+
+        let raw = String::from_utf8(msg.formatted()).expect("valid UTF-8 MIME message");
+        assert!(raw.contains("From: Usignadoc <noreply@example.com>"));
+        assert!(raw.contains("To: alice@partner.com"));
+        assert!(raw.contains("Subject: Signature requested: MSA \"2026\" & NDA"));
+        assert!(raw.contains("multipart/alternative"));
+        assert!(raw.contains("text/plain"));
+        assert!(raw.contains("text/html"));
+        // Verify HTML escaping in the HTML part (quoted-printable or raw)
+        assert!(
+            raw.contains("&lt;script&gt; &amp; Co."),
+            "expected escaped signer name in HTML part, got:\n{raw}"
+        );
+        assert!(
+            raw.contains("&quot;2026&quot; &amp; NDA"),
+            "expected escaped title in HTML part, got:\n{raw}"
+        );
+        assert!(
+            raw.contains("https://sign.example.com/sign/tok_123?a=1&amp;b=2")
+                || raw.contains("https://sign.example.com/sign/tok_123?a=3D1&amp;b=3D2"),
+            "expected escaped signing link in HTML part, got:\n{raw}"
+        );
     }
 }

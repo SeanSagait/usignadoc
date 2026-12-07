@@ -8,7 +8,7 @@ A clean-room, **100% safe Rust** (`#![forbid(unsafe_code)]`) e-signature platfor
 - **Tamper-Evident Hash-Chained Audit Log (`usignadoc-core`)**: Every envelope action is SHA-384 chained from genesis (matching NIST Category 3 / ML-DSA-65), verifiable on demand, and optionally drained in real time to an external SIEM.
 - **Envelope Lifecycle Controls**: Multi-signer workflows, CSV bulk send, envelope voiding, and signer decline with automatic audit trail and webhook events.
 - **Enterprise Security**: Optional OIDC SSO (PKCE S256 + HMAC-signed session cookies) for the web UI, `Authorization: Bearer` API key authentication for `/api/v1/*`, and HMAC-SHA256 signed webhooks.
-- **Single-Binary Self-Hosting (`usignadoc-store` + `usignadoc-server`)**: Embedded SQLite persistence with optional off-DB filesystem blob storage, transactional email via Resend, and graceful Ctrl+C shutdown.
+- **Single-Binary Self-Hosting (`usignadoc-store` + `usignadoc-server`)**: Embedded SQLite persistence with optional off-DB filesystem blob storage, transactional email via pure-Rust SMTP (STARTTLS) or Resend, and graceful Ctrl+C shutdown.
 
 ## Quick Start
 
@@ -53,8 +53,12 @@ Send `SIGINT` (`Ctrl+C`) to trigger graceful connection draining and clean shutd
 | `USIGNADOC_BLOB_DIR` | *(unset — inline SQLite)* | Optional directory for off-DB PDF blob storage (`local_fs` mode). |
 | `USIGNADOC_API_KEY` | *(unset — open for local dev)* | When set, protects all `/api/v1/*` endpoints (except `/api/v1/health`) with `Authorization: Bearer <USIGNADOC_API_KEY>`. |
 | `USIGNADOC_WEBHOOK_SECRET` | `whsec_dev_change_me` | Default HMAC-SHA256 signing secret for outbound webhooks (`X-Usignadoc-Signature`). |
-| `USIGNADOC_RESEND_API_KEY` | *(unset — log links)* | Resend API key for dispatching transactional signing-link emails. |
-| `USIGNADOC_EMAIL_FROM` | `Usignadoc <noreply@usignadoc.local>` | `From` header for transactional signing emails. |
+| `USIGNADOC_SMTP_HOST` | *(unset)* | SMTP server hostname for pure-Rust STARTTLS transactional signing emails (takes precedence over Resend). |
+| `USIGNADOC_SMTP_PORT` | `587` | SMTP server port for STARTTLS relay. |
+| `USIGNADOC_SMTP_USER` | *(unset)* | Optional SMTP authentication username. |
+| `USIGNADOC_SMTP_PASS` | *(unset)* | Optional SMTP authentication password. |
+| `USIGNADOC_RESEND_API_KEY` | *(unset — log links)* | Resend API key for dispatching transactional signing-link emails (fallback when SMTP is unset). |
+| `USIGNADOC_EMAIL_FROM` | `Usignadoc <noreply@usignadoc.local>` | `From` header for transactional signing emails (SMTP and Resend). |
 | `USIGNADOC_SIEM_URL` | *(unset)* | Optional HTTPS endpoint to receive real-time JSON audit log entries via `POST`. |
 | `USIGNADOC_SIEM_TOKEN` | *(unset)* | Optional Bearer token sent to `USIGNADOC_SIEM_URL`. |
 | `USIGNADOC_OIDC_ISSUER` | *(unset)* | OIDC issuer URL (enables SSO when set along with client ID and secret). |
