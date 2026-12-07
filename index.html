@@ -557,8 +557,6 @@ section { padding: 64px 0; }
         </ul>
         <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Managed%20Deployment" class="btn btn-accent" style="width:100%">Book 48-Hour Setup</a>
       </div>
-    </section>
-  </main>
 
       <div class="card">
         <h3>Vertical &amp; Enterprise</h3>
@@ -573,7 +571,8 @@ section { padding: 64px 0; }
         <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Enterprise%20Inquiry" class="btn btn-primary" style="width:100%">Contact Sales</a>
       </div>
     </div>
-  </footer>
+  </section>
+</main>
 
 <footer>
   <div class="wrap">
@@ -581,4 +580,25 @@ section { padding: 64px 0; }
   </div>
 </footer>
 
+<script>
+const seatsEl = document.getElementById('seats');
+const planEl = document.getElementById('plan');
+const seatsLabel = document.getElementById('seats-label');
+const dsYear = document.getElementById('ds-year');
+const savings = document.getElementById('savings');
+const fmt = n => '$' + n.toLocaleString('en-US');
+function update() {
+  const s = Number(seatsEl.value);
+  const p = Number(planEl.value);
+  seatsLabel.textContent = s;
+  const annual = s * p * 12;
+  const twoYearSave = (annual * 2) - 8000;
+  dsYear.textContent = fmt(annual);
+  savings.textContent = (twoYearSave >= 0 ? '' : '-') + fmt(Math.abs(twoYearSave));
+}
+seatsEl.addEventListener('input', update);
+planEl.addEventListener('change', update);
+update();
+</script>
+</body>
 </html>
