@@ -650,6 +650,14 @@
         <a href="mailto:sean@usignadoc.com?subject=Usignadoc%2010-Minute%20Demo" class="btn btn-secondary">Book a
           10-Minute Demo</a>
       </div>
+      <div style="margin:36px auto 0;max-width:880px;background:#09090b;padding:10px;border-radius:18px;box-shadow:0 24px 60px rgba(9,9,11,0.22);border:1px solid #27272a">
+        <video controls playsinline preload="metadata" style="width:100%;border-radius:12px;display:block;aspect-ratio:16/9;background:#000">
+          <source src="usignadoc-ad.mp4" type="video/mp4">
+        </video>
+        <div style="padding:10px 6px 2px;font-size:13px;color:#a1a1aa;font-weight:500">
+          Watch: How 15–50 person teams cut DocuSign bills by 60%+ in 48 hours (0:45)
+        </div>
+      </div>
       <div class="trust-bar">
         <span>✓ Unlimited senders &amp; envelopes</span>
         <span>✓ Live on sign.yourcompany.com in 48 hours</span>
@@ -787,48 +795,49 @@
             style="width:100%">Book 48-Hour Setup</a>
         </div>
 
-  <div class="card">
-    <h3>Vertical &amp; Enterprise</h3>
-    <div class="price">$1,200+ <span>/ mo</span></div>
-    <p>Custom CRM integrations, state-specific templates, and compliance support.</p>
-    <ul class="list">
-      <li>HubSpot, Clio, Salesforce &amp; Procore sync</li>
-      <li>Custom template &amp; lien waiver packs</li>
-      <li>Compliance log streaming &amp; custom SSO</li>
-      <li>Dedicated account &amp; engineering support</li>
-    </ul>
-    <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Enterprise%20Inquiry" class="btn btn-primary"
-      style="width:100%">Contact Sales</a>
-  </div>
-  </div>
-  </footer>
+        <div class="card">
+          <h3>Vertical &amp; Enterprise</h3>
+          <div class="price">$1,200+ <span>/ mo</span></div>
+          <p>Custom CRM integrations, state-specific templates, and compliance support.</p>
+          <ul class="list">
+            <li>HubSpot, Clio, Salesforce &amp; Procore sync</li>
+            <li>Custom template &amp; lien waiver packs</li>
+            <li>Compliance log streaming &amp; custom SSO</li>
+            <li>Dedicated account &amp; engineering support</li>
+          </ul>
+          <a href="mailto:sean@usignadoc.com?subject=Usignadoc%20Enterprise%20Inquiry" class="btn btn-primary"
+            style="width:100%">Contact Sales</a>
+        </div>
+      </div>
+      </footer>
 
-  <footer>
-    <div class="wrap">
-      &copy; 2026 Usignadoc &bull; Private, Flat-Rate E-Signatures for Growing Teams
-    </div>
-  </section>
-</main>
+      <footer>
+        <div class="wrap">
+          &copy; 2026 Usignadoc &bull; Private, Flat-Rate E-Signatures for Growing Teams
+        </div>
+    </section>
+  </main>
 
-<script>
-const seatsEl = document.getElementById('seats');
-const planEl = document.getElementById('plan');
-const seatsLabel = document.getElementById('seats-label');
-const dsYear = document.getElementById('ds-year');
-const savings = document.getElementById('savings');
-const fmt = n => '$' + n.toLocaleString('en-US');
-function update() {
-  const s = Number(seatsEl.value);
-  const p = Number(planEl.value);
-  seatsLabel.textContent = s;
-  const annual = s * p * 12;
-  const twoYearSave = (annual * 2) - 8000;
-  dsYear.textContent = fmt(annual);
-  savings.textContent = (twoYearSave >= 0 ? '' : '-') + fmt(Math.abs(twoYearSave));
-}
-seatsEl.addEventListener('input', update);
-planEl.addEventListener('change', update);
-update();
-</script>
+  <script>
+    const seatsEl = document.getElementById('seats');
+    const planEl = document.getElementById('plan');
+    const seatsLabel = document.getElementById('seats-label');
+    const dsYear = document.getElementById('ds-year');
+    const savings = document.getElementById('savings');
+    const fmt = n => '$' + n.toLocaleString('en-US');
+    function update() {
+      const s = Number(seatsEl.value);
+      const p = Number(planEl.value);
+      seatsLabel.textContent = s;
+      const annual = s * p * 12;
+      const twoYearSave = (annual * 2) - 8000;
+      dsYear.textContent = fmt(annual);
+      savings.textContent = (twoYearSave >= 0 ? '' : '-') + fmt(Math.abs(twoYearSave));
+    }
+    seatsEl.addEventListener('input', update);
+    planEl.addEventListener('change', update);
+    update();
+  </script>
 </body>
+
 </html>
